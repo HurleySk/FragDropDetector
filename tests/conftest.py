@@ -1,9 +1,13 @@
 import pytest
 import tempfile
 import os
+import sys
 from datetime import datetime
 from typing import Dict, Any
 from unittest.mock import Mock, MagicMock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [ROOT, os.path.join(ROOT, 'src')]
 
 @pytest.fixture
 def temp_db():

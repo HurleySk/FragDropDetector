@@ -16,6 +16,9 @@ detection:
   - iso
   - recommendation
   - review
+  - decant
+  - decants
+  - montagnedecants
   known_vendors:
   - montagneparfums
   - montagne_parfums
@@ -92,3 +95,11 @@ stock_schedule:
   start_minute: 0
   timezone: America/New_York
   window_enabled: false
+swap_monitoring:
+  check_interval: 300
+  enabled: true
+  subreddit: fragranceswap
+  # One entry per fragrance: "Brand - Name". Use / for other spellings, !word to skip a flanker.
+  # - Creed - Aventus !absolu !cologne
+  # - Maison Francis Kurkdjian / MFK - Baccarat Rouge 540 / BR540
+  wanted: []

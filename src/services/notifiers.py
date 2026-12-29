@@ -8,10 +8,19 @@ import json
 import time
 from typing import Dict, List, Optional, Any
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from abc import ABC, abstractmethod
 
 logger = logging.getLogger(__name__)
+
+
+def _swap_lines(drop: Dict) -> str:
+    """List each wanted fragrance with the seller's own line, which has the size and price"""
+    return '\n'.join(
+        f"{item['wanted']}: {item['text']}" if item['text'] else item['wanted']
+        for item in drop['swap_items']
+    )
 
 
 class NotificationService(ABC):
@@ -122,8 +131,15 @@ class PushoverNotifier(NotificationService):
         """Internal method to send notification via Pushover"""
         # Detect if this is a stock notification (author = 'Stock Monitor')
         is_stock_notification = drop.get('author') == 'Stock Monitor'
+        priority, sound = 1, "cashregister"
 
-        if is_stock_notification:
+        if drop.get('swap_items'):
+            # Swap listings arrive around the clock, so these respect the phone's quiet hours
+            title = f"Swap: {', '.join(item['wanted'] for item in drop['swap_items'])}"[:250]
+            message = f"{_swap_lines(drop)}\n\n{drop['title'][:150]}\nu/{drop.get('author', 'Unknown')}"[:1024]
+            url_title = "View on Reddit"
+            priority, sound = 0, "pushover"
+        elif is_stock_notification:
             # Stock notification formatting
             title = f"🛍️ {drop['title']}"
             message = drop.get('message', drop['title'])
@@ -145,8 +161,8 @@ class PushoverNotifier(NotificationService):
             "message": message,
             "url": drop.get("url", ""),
             "url_title": url_title,
-            "priority": 1,
-            "sound": "cashregister"
+            "priority": priority,
+            "sound": sound
         }
 
         response = requests.post(
@@ -188,6 +204,19 @@ class DiscordWebhookNotifier(NotificationService):
 
     def _send_notification(self, drop: Dict) -> bool:
         """Internal method to send notification to Discord"""
+        if drop.get('swap_items'):
+            return self._post(drop, {
+                "content": f"Wanted fragrance listed on r/{drop['subreddit']}",
+                "embeds": [{
+                    "title": drop['title'][:250],
+                    "url": drop.get('url', ''),
+                    "color": 5793266,
+                    "description": _swap_lines(drop)[:2000],
+                    "author": {"name": f"u/{drop.get('author', 'Unknown')}"},
+                    "footer": {"text": "FragDropDetector"}
+                }]
+            })
+
         # Build embed
         confidence = drop.get('confidence', 0) * 100
         metadata = drop.get('detection_metadata', {})
@@ -223,7 +252,10 @@ class DiscordWebhookNotifier(NotificationService):
             "content": "@everyone New fragrance drop detected!",
             "embeds": [embed]
         }
+        return self._post(drop, payload)
 
+    def _post(self, drop: Dict, payload: Dict) -> bool:
+        """Post a payload to the webhook"""
         response = requests.post(
             self.webhook_url,
             json=payload,
@@ -284,7 +316,10 @@ class EmailNotifier(NotificationService):
         from email.mime.multipart import MIMEMultipart
 
         msg = MIMEMultipart('alternative')
-        msg['Subject'] = f"🚨 FragDrop Alert: {drop['title'][:50]}..."
+        if drop.get('swap_items'):
+            msg['Subject'] = f"Swap: {', '.join(item['wanted'] for item in drop['swap_items'])}"[:150]
+        else:
+            msg['Subject'] = f"🚨 FragDrop Alert: {drop['title'][:50]}..."
         msg['From'] = self.sender
         msg['To'] = ', '.join(self.recipients)
 
@@ -302,6 +337,19 @@ class EmailNotifier(NotificationService):
 
     def _format_email_html(self, drop: Dict) -> str:
         """Format drop as HTML for email"""
+        if drop.get('swap_items'):
+            lines = escape(_swap_lines(drop)).replace('\n', '<br>')
+            return f"""
+            <html>
+            <body style="font-family: Arial, sans-serif;">
+                <h3>{escape(drop['title'])}</h3>
+                <p>{lines}</p>
+                <p>u/{escape(drop.get('author', 'Unknown'))}</p>
+                <p><a href="{escape(drop.get('url', ''))}">View on Reddit</a></p>
+            </body>
+            </html>
+            """
+
         metadata = drop.get('detection_metadata', {})
         keywords = ', '.join(metadata.get('primary_matches', [])[:3])
 

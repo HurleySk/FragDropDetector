@@ -10,7 +10,8 @@ Monitors r/MontagneParfums subreddit for drop announcements and tracks the Monta
 - **Reddit Scanner**: Monitors r/MontagneParfums for drop posts (default: Fridays 12-6 PM ET)
 - **Stock Tracker**: 24/7 website monitoring for inventory changes (15-minute intervals)
 - **Independent Schedules**: Reddit and stock monitoring run on separate, configurable schedules
-- **Smart Detection**: ML-based pattern detection with 0.8 confidence threshold
+- **Drop Detection**: Alerts on official restock posts, not on members talking about them
+- **Swap Alerts**: 24/7 alerts when a fragrance you want is listed on r/fragranceswap
 - **Watchlist**: Priority notifications for specific fragrances you care about
 
 ### Web Interface
@@ -41,6 +42,7 @@ Modern single-page application with real-time updates:
   - Reddit monitor settings and authentication status
   - Website monitor schedules and windows
   - Detection rules (keywords, trusted authors, threshold)
+  - Swap alerts (want list and recent matches)
   - Notification services (Pushover, Discord, Email)
   - Parfumo integration via fragscrape API
   - System settings and log management
@@ -221,6 +223,39 @@ stock_schedule:
   end_hour: 18
 ```
 
+### Swap Alerts
+
+Add the fragrances you want under Configuration > Swap Alerts, or edit `config/config.yaml`:
+```yaml
+swap_monitoring:
+  enabled: true
+  subreddit: fragranceswap
+  check_interval: 300
+  wanted:
+    - Creed - Aventus !absolu !cologne
+    - Maison Francis Kurkdjian / MFK - Baccarat Rouge 540 / BR540
+```
+
+- Write each entry as `Brand - Name`. The brand can be anywhere in the post; the name has to be on the line being offered.
+- Separate other spellings with `/`.
+- Add `!word` to skip a flanker.
+
+You get one alert per post, with the seller's line for each match. Buy requests, trade wish lists, sold items and dupes are skipped. Nothing is checked while the want list is empty.
+
+### Detection Rules
+
+A post's title and flair are scored, and it alerts at 0.8 or higher:
+
+| Signal | Score |
+|--------|-------|
+| Trusted author | 0.5 |
+| Primary keyword in the title | 0.4 |
+| Primary keyword in the flair | 0.4 |
+| Date or time in the title | 0.1 |
+| Secondary keyword in the title | 0.05 |
+
+A post with an exclusion keyword in its title or flair never alerts. Coupon codes don't alert by default; add the code (for example `reddit10`) as a primary keyword to get them.
+
 ### Notification Services
 
 #### Pushover (Recommended for Mobile)
@@ -295,7 +330,9 @@ Access at http://localhost:8000 (or your server's IP)
 1. Navigate to Configuration tab
 2. Select appropriate section (Reddit, Website, Notifications, etc.)
 3. Update settings in real-time
-4. Changes apply immediately, no restart needed
+4. The monitor picks up changes at its next check, no restart needed
+
+Settings saved here override `SUBREDDIT`, `CHECK_INTERVAL` and `POST_LIMIT` in `.env`.
 
 ### API Endpoints
 
@@ -309,6 +346,9 @@ The system exposes a REST API for programmatic access:
 **Drops:**
 - `GET /api/drops?limit=10` - Recent drops
 - `DELETE /api/drops/{id}` - Delete drop
+
+**Swap Alerts:**
+- `GET /api/swap/listings?limit=20` - Recent matches
 
 **Stock:**
 - `GET /api/stock/fragrances` - All fragrances (supports sorting, filtering)
@@ -326,6 +366,7 @@ The system exposes a REST API for programmatic access:
 - `POST /api/config/reddit` - Update Reddit settings
 - `POST /api/config/notifications` - Update notification settings
 - `POST /api/config/detection` - Update detection rules
+- `POST /api/config/swap` - Update swap alerts
 
 **Parfumo:**
 - `GET /api/parfumo/status` - Get update status and fragscrape availability
@@ -530,7 +571,7 @@ SELECT COUNT(*) FROM drops;  # Query drops
 - **Database**: SQLite with connection pooling
 - **Scraping**: Playwright (headless Chromium)
 - **Reddit API**: PRAW (Python Reddit API Wrapper)
-- **Testing**: pytest (25+ tests)
+- **Testing**: pytest
 
 ### Project Structure
 ```
@@ -553,7 +594,9 @@ FragDropDetector/
 │   │   ├── container.py          # Dependency injection container
 │   │   ├── schedule_manager.py   # Time window management
 │   │   ├── reddit_client.py      # Reddit API wrapper
-│   │   ├── drop_detector.py      # Pattern matching engine
+│   │   ├── drop_detector.py      # Drop detection rules
+│   │   ├── swap_matcher.py       # Matches swap posts to the want list
+│   │   ├── swap_monitor.py       # Swap alerts
 │   │   ├── stock_monitor_enhanced.py  # Playwright scraper
 │   │   ├── notifiers.py          # Notification handlers
 │   │   ├── log_manager.py        # Log rotation and cleanup
@@ -573,6 +616,7 @@ FragDropDetector/
 │   │   ├── stock.py              # Stock/inventory
 │   │   ├── config.py             # Configuration
 │   │   ├── logs.py               # Log management
+│   │   ├── swap.py               # Swap listing endpoints
 │   │   ├── test.py               # Testing endpoints
 │   │   └── parfumo.py            # Parfumo integration
 │   ├── models.py                 # Pydantic validation models
@@ -589,11 +633,12 @@ FragDropDetector/
 │       │   ├── client.js         # HTTP client with caching/retry
 │       │   ├── endpoints.js      # Endpoint definitions
 │       │   └── services.js       # Service functions
-│       ├── config/               # Configuration modules (6 files)
+│       ├── config/               # Configuration modules (7 files)
 │       │   ├── reddit-config.js
 │       │   ├── notification-config.js
 │       │   ├── detection-config.js
 │       │   ├── stock-config.js
+│       │   ├── swap-config.js
 │       │   ├── logging-config.js
 │       │   └── parfumo-config.js
 │       ├── dashboard/            # Dashboard modules (5 files)
@@ -615,10 +660,13 @@ FragDropDetector/
 │
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Fixtures and helpers
-│   ├── test_fragrance_model.py   # Domain model tests (9 tests)
-│   ├── test_schedule_manager.py  # Schedule logic (11 tests)
-│   ├── test_database_integration.py  # DB tests (5 tests)
-│   └── test_service_container.py # Container tests
+│   ├── test_database_integration.py  # Database operations
+│   ├── test_drop_detector.py     # Drop detection rules
+│   ├── test_fragrance_model.py   # Fragrance model
+│   ├── test_schedule_manager.py  # Drop and stock schedules
+│   ├── test_settings_reach_monitor.py  # Page settings reach the monitor
+│   ├── test_swap_matcher.py      # Want list against swap posts
+│   └── test_swap_monitor.py      # Swap alerts and repeats
 │
 ├── config/
 │   ├── config.example.yaml       # Template (tracked)
@@ -654,6 +702,10 @@ FragDropDetector/
 - `fragrance_slug`, `change_type` (restocked, out_of_stock, price_change, new_product)
 - `old_value`, `new_value`, `notified`
 
+**swap_listings** - Wanted fragrances found in swap posts
+- `post_reddit_id`, `wanted` (unique together), `title`, `author`, `url`
+- `listing_text`, `created_utc`, `notified`
+
 **notifications** - Notification dispatch log
 - `event_type`, `recipient`, `status`, `sent_at`
 
@@ -664,14 +716,15 @@ FragDropDetector/
 **Reddit Monitoring:**
 1. Check if within drop window (e.g., Fridays 12-6 PM ET)
 2. Scan new posts every 5 minutes (configurable)
-3. Run pattern detection:
-   - Primary keywords: "drop", "restock"
-   - Secondary keywords: "limited", "available"
-   - Vendor matching: "montagneparfums" variations
-   - Trusted author bonus
-   - Calculate confidence score (0.0-1.0)
+3. Score each title and flair (see [Detection Rules](#detection-rules))
 4. If confidence ≥ 0.8, trigger notifications
 5. Track processed posts to avoid duplicates
+
+**Swap Alerts:**
+1. Every 5 minutes (configurable), at any time of day, read the 100 newest swap posts
+2. Skip posts older than 24 hours
+3. Match what each post offers against the want list
+4. Send one alert per post; if it fails to send, retry at the next check
 
 **Stock Monitoring:**
 1. Check if within stock window (or 24/7)
@@ -699,7 +752,7 @@ pytest tests/ -m unit          # Unit tests only
 pytest tests/ -m integration   # Integration tests only
 
 # Specific file
-pytest tests/test_fragrance_model.py -v
+pytest tests/test_swap_matcher.py -v
 
 # With coverage
 pytest tests/ --cov=src --cov-report=html
@@ -709,8 +762,10 @@ pytest tests/ --cov=src --cov-report=html
 - Domain models (Fragrance)
 - Schedule management (time windows)
 - Database operations
-- Service container
-- 25+ passing tests
+- Drop detection rules
+- Swap post matching
+- Swap alerts and their formats
+- Settings saved on the web page reaching the monitor
 
 ## Contributing
 

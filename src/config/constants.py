@@ -31,57 +31,7 @@ class MonitoringConfig:
 
 class DetectionConfig:
     """Drop detection configuration"""
-    DEFAULT_CONFIDENCE_THRESHOLD = 0.4
-    HIGH_CONFIDENCE_THRESHOLD = 0.8
-
-    # Default primary keywords
-    DEFAULT_PRIMARY_KEYWORDS: List[str] = [
-        'restock', 'restocked', 'restocking',
-        'drop', 'dropped', 'dropping', 'drops',
-        'release', 'released', 'releasing',
-        'available', 'availability',
-        'launch', 'launched', 'launching',
-        'in stock', 'back in stock',
-        'now live', 'live now',
-        'new fragrance', 'new perfume',
-        'new cologne', 'new scent'
-    ]
-
-    # Default secondary keywords
-    DEFAULT_SECONDARY_KEYWORDS: List[str] = [
-        'limited', 'exclusive', 'special',
-        'pre-order', 'preorder',
-        'sale', 'discount',
-        'batch', 'decant',
-        'split', 'sample',
-        'bottle', 'ml',
-        'price', 'pricing',
-        'order', 'ordering',
-        'link', 'website'
-    ]
-
-    # Default exclusion patterns
-    DEFAULT_EXCLUSION_PATTERNS: List[str] = [
-        r'looking\s+for',
-        r'where\s+to\s+buy',
-        r'anyone\s+have',
-        r'wtb',  # want to buy
-        r'wts',  # want to sell
-        r'iso',  # in search of
-        r'recommendation',
-        r'review',
-        r'thoughts\s+on',
-        r'\[wtb\]',
-        r'\[wts\]'
-    ]
-
-    # Default trusted authors
-    DEFAULT_TRUSTED_AUTHORS: List[str] = [
-        'ayybrahamlmaocoln',
-        'wide_parsley1799',
-        'montagneparfums',
-        'mpofficial'
-    ]
+    DEFAULT_CONFIDENCE_THRESHOLD = 0.8
 
 
 class DropWindowConfig:

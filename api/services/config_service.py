@@ -2,6 +2,7 @@
 Centralized configuration service for YAML config management
 """
 
+import os
 from pathlib import Path
 from typing import Dict, Any, Optional
 import structlog
@@ -54,8 +55,11 @@ class ConfigService:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
-            with open(self.config_path, 'w', encoding='utf-8') as f:
+            # Write to a temp file and swap it in, so the monitor never reads a half-written config
+            temp_path = self.config_path.with_name(self.config_path.name + '.tmp')
+            with open(temp_path, 'w', encoding='utf-8') as f:
                 yaml.dump(config, f, default_flow_style=False, indent=2)
+            os.replace(temp_path, self.config_path)
             logger.info("Configuration saved successfully", path=str(self.config_path))
             return True
         except Exception as e:

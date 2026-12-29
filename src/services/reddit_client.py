@@ -58,7 +58,8 @@ class RedditClient:
         self,
         subreddit_name: str,
         limit: int = 25,
-        time_filter: str = 'hour'
+        time_filter: str = 'hour',
+        include_hot: bool = True
     ) -> List[Dict]:
         """
         Fetch recent posts from a subreddit
@@ -67,6 +68,7 @@ class RedditClient:
             subreddit_name: Name of the subreddit (without r/)
             limit: Maximum number of posts to fetch
             time_filter: Time filter for top posts (hour, day, week, etc.)
+            include_hot: Also fetch hot posts, to catch pinned ones
 
         Returns:
             List of post dictionaries
@@ -82,10 +84,11 @@ class RedditClient:
                 logger.debug(f"Fetched post: {post_data['title'][:50]}...")
 
             # Also check hot posts for pinned/important drops
-            for submission in subreddit.hot(limit=10):
-                if submission.id not in [p['id'] for p in posts]:
-                    post_data = self._extract_post_data(submission)
-                    posts.append(post_data)
+            if include_hot:
+                for submission in subreddit.hot(limit=10):
+                    if submission.id not in [p['id'] for p in posts]:
+                        post_data = self._extract_post_data(submission)
+                        posts.append(post_data)
 
             logger.info(f"Fetched {len(posts)} posts from r/{subreddit_name}")
             return posts

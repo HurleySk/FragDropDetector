@@ -17,9 +17,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from utils.logger import setup_logger, get_logger
 from services.reddit_client import RedditClient
-from services.drop_detector import DropDetector
 from services.notifiers import PushoverNotifier, DiscordWebhookNotifier, EmailNotifier, NotificationManager
 from services.stock_monitor_enhanced import EnhancedStockMonitor, FragranceProduct
+from services.swap_monitor import SwapMonitor
 from services.log_manager import LogManager
 from services.container import get_container
 from services.parfumo_scheduler import get_parfumo_scheduler
@@ -38,10 +38,10 @@ class FragDropMonitor:
 
         # Get service container
         container = get_container()
+        self.container = container
         self.config = container.config
         self.db = container.database
         self.schedule_manager = container.schedule_manager
-        self.detector = container.drop_detector
         self.parfumo_scheduler = get_parfumo_scheduler(self.config)
 
         # Initialize components
@@ -50,10 +50,22 @@ class FragDropMonitor:
         self.notification_manager = NotificationManager()
         self.stock_monitor = None  # Will be initialized asynchronously
 
+        self._apply_config()
+        self._setup_reddit_client()
+        self._setup_notifications()
+        self.swap_monitor = SwapMonitor(self.db, self.reddit_client, self.notification_manager)
+        self._settings_seen = self._settings_mtimes()
+
+    def _apply_config(self):
+        """Copy settings out of the config; runs at startup and whenever they change"""
+        self.detector = self.container.drop_detector
+
         # Configuration
-        self.subreddit = os.getenv('SUBREDDIT', 'MontagneParfums')
-        self.check_interval = int(os.getenv('CHECK_INTERVAL', '300'))  # 5 minutes default
-        self.post_limit = int(os.getenv('POST_LIMIT', '50'))
+        reddit_config = self.config.get('reddit', {})
+        self.subreddit = reddit_config.get('subreddit', 'MontagneParfums')
+        self.check_interval = reddit_config.get('check_interval', 300)
+        self.post_limit = reddit_config.get('post_limit', 50)
+        self.swap_check_interval = self.config.get('swap_monitoring', {}).get('check_interval', 300)
 
         # Drop window configuration
         self.drop_window_config = self.config.get('drop_window', {})
@@ -82,8 +94,31 @@ class FragDropMonitor:
         self.stock_window_end_hour = self.stock_schedule_config.get('end_hour', 18)
         self.stock_window_end_minute = self.stock_schedule_config.get('end_minute', 0)
 
-        self._setup_reddit_client()
-        self._setup_notifications()
+        if self.stock_monitor:
+            self.stock_monitor.watchlist = set(self.stock_config.get('watchlist', []))
+
+    def _settings_mtimes(self):
+        """Get modification times of the files the web interface saves to"""
+        env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.env')
+        return {path: os.path.getmtime(path) if os.path.exists(path) else None
+                for path in (self.container.config_path, env_path)}
+
+    def reload_settings_if_changed(self):
+        """Pick up settings saved in the web interface without a restart"""
+        current = self._settings_mtimes()
+        if current == self._settings_seen:
+            return
+        self._settings_seen = current
+
+        try:
+            load_dotenv(override=True)
+            self.container.reload_config()
+            self._apply_config()
+            self.notification_manager.notifiers.clear()
+            self._setup_notifications()
+            self.logger.info("Settings changed - reloaded")
+        except Exception as e:
+            self.logger.error(f"Could not reload settings, keeping the current ones: {e}")
 
     def _setup_reddit_client(self):
         """Setup Reddit client"""
@@ -240,6 +275,15 @@ class FragDropMonitor:
 
         except Exception as e:
             self.logger.error(f"Error during drop check: {e}")
+
+    def check_swap_listings(self):
+        """Check the swap subreddit for wanted fragrances, at any time of day"""
+        if not self.reddit_enabled:
+            return
+        try:
+            self.swap_monitor.check(self.config.get('swap_monitoring', {}))
+        except Exception as e:
+            self.logger.error(f"Error during swap check: {e}")
 
     def start_parfumo_scheduler(self):
         """Start the Parfumo scheduler service"""
@@ -448,15 +492,14 @@ class FragDropMonitor:
             # Track last execution times for independent scheduling
             last_reddit_check = 0
             last_stock_check = 0
+            last_swap_check = 0
 
             # Start Parfumo daily update thread
             self.start_parfumo_scheduler()
 
-            # Use minimum interval for main loop to ensure proper timing
-            main_loop_interval = min(self.check_interval, self.stock_check_interval if self.stock_schedule_enabled else self.check_interval)
-
             while True:
                 current_time = time.time()
+                self.reload_settings_if_changed()
 
                 # Check Reddit based on its interval
                 if current_time - last_reddit_check >= self.check_interval:
@@ -468,8 +511,16 @@ class FragDropMonitor:
                     loop.run_until_complete(self.check_stock_changes())
                     last_stock_check = current_time
 
-                # Sleep for the main loop interval
-                time.sleep(main_loop_interval)
+                # Check swap listings based on their interval
+                if current_time - last_swap_check >= self.swap_check_interval:
+                    self.check_swap_listings()
+                    last_swap_check = current_time
+
+                # Sleep for the shortest interval to ensure proper timing
+                intervals = [self.check_interval, self.swap_check_interval]
+                if self.stock_schedule_enabled:
+                    intervals.append(self.stock_check_interval)
+                time.sleep(min(intervals))
 
         except KeyboardInterrupt:
             self.logger.info("Shutting down FragDropMonitor...")
@@ -482,6 +533,7 @@ class FragDropMonitor:
         """Run a single check (for testing)"""
         self.logger.info("Running single check...")
         self.check_for_drops()
+        self.check_swap_listings()
 
         # Run async stock check
         import asyncio

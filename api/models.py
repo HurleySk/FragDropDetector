@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), 'src'))
 from config import constants
+from services.swap_matcher import WantedFragrance
 
 
 class RedditConfig(BaseModel):
@@ -46,6 +47,26 @@ class DetectionConfig(BaseModel):
     known_vendors: List[str] = Field(default_factory=list)
     exclusion_keywords: List[str] = Field(default_factory=list)
     trusted_authors: List[str] = Field(default_factory=list)
+
+
+class SwapConfig(BaseModel):
+    enabled: bool = Field(default=True)
+    subreddit: str = Field(default="fragranceswap", pattern=r"^[A-Za-z0-9_+]+$")
+    check_interval: int = Field(
+        default=300,
+        ge=constants.ValidationLimits.MIN_CHECK_INTERVAL,
+        le=constants.ValidationLimits.MAX_CHECK_INTERVAL
+    )
+    wanted: List[str] = Field(default_factory=list)
+
+    @field_validator('wanted')
+    @classmethod
+    def validate_wanted(cls, v):
+        entries = list(dict.fromkeys(entry.strip() for entry in v if entry.strip()))
+        for entry in entries:
+            if WantedFragrance.parse(entry) is None:
+                raise ValueError(f'"{entry}" has no fragrance name')
+        return entries
 
 
 class DropWindowConfig(BaseModel):

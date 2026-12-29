@@ -421,6 +421,7 @@
                         <button class="tab-btn" data-tab="website">Website Monitor</button>
                         <button class="tab-btn" data-tab="parfumo">Parfumo</button>
                         <button class="tab-btn" data-tab="detection">Detection Rules</button>
+                        <button class="tab-btn" data-tab="swap">Swap Alerts</button>
                         <button class="tab-btn" data-tab="notifications">Notifications</button>
                         <button class="tab-btn" data-tab="logging">System & Logs</button>
                     </div>
@@ -633,24 +634,14 @@
                                     <div class="form-group">
                                         <label>Primary Keywords</label>
                                         <textarea id="primary-keywords" rows="6" placeholder="Enter keywords, one per line">drop
-dropped
-release
-available
-launch
-restock
-in stock</textarea>
-                                        <small>High-priority keywords that strongly indicate drops</small>
+restock</textarea>
+                                        <small>Words in the title or flair that make a post a drop. "restock" also matches restocked and restocking.</small>
                                     </div>
 
                                     <div class="form-group">
                                         <label>Secondary Keywords</label>
-                                        <textarea id="secondary-keywords" rows="6" placeholder="Enter keywords, one per line">limited
-exclusive
-sale
-batch
-decant
-split</textarea>
-                                        <small>Supporting keywords that provide additional context</small>
+                                        <textarea id="secondary-keywords" rows="6" placeholder="Enter keywords, one per line">limited</textarea>
+                                        <small>Title words that add a little confidence (0.05)</small>
                                     </div>
 
                                     <div class="form-group">
@@ -661,8 +652,11 @@ wtb
 wts
 iso
 recommendation
-review</textarea>
-                                        <small>Keywords that indicate posts to exclude from drop detection</small>
+review
+decant
+decants
+montagnedecants</textarea>
+                                        <small>Posts with these words in the title or flair never alert</small>
                                     </div>
 
                                     <div class="form-group">
@@ -671,17 +665,17 @@ review</textarea>
 wide_parsley1799
 montagneparfums
 mpofficial</textarea>
-                                        <small>Posts from these Reddit users get high confidence scores (0.6)</small>
+                                        <small>Users who post the official drops. A keyword still has to be in the title or flair.</small>
                                     </div>
                                 </div>
 
                                 <div class="form-group">
                                     <label>Confidence Threshold</label>
                                     <div class="range-input">
-                                        <input type="range" id="confidence-threshold" min="0" max="1" step="0.1" value="0.4">
-                                        <span class="range-value" id="confidence-value">0.4</span>
+                                        <input type="range" id="confidence-threshold" min="0" max="1" step="0.1" value="0.8">
+                                        <span class="range-value" id="confidence-value">0.8</span>
                                     </div>
-                                    <small>Minimum confidence score required to trigger notifications (0.0 - 1.0)</small>
+                                    <small>Trusted author 0.5, keyword in title 0.4, keyword in flair 0.4, date or time in title 0.1. At 0.8, a post needs a keyword plus a trusted author or the restock flair.</small>
                                 </div>
 
                                 <div class="form-actions">
@@ -691,6 +685,57 @@ mpofficial</textarea>
                         </div>
                     </div>
 
+
+                    <!-- Swap Alerts -->
+                    <div class="tab-content" id="swap-tab">
+                        <div class="card">
+                            <div class="card-header">
+                                <h2 class="card-title">Swap Alerts</h2>
+                                <p class="card-subtitle">Get notified when a fragrance you want is listed for sale or trade</p>
+                            </div>
+
+                            <form id="swap-form">
+                                <div class="form-group">
+                                    <label class="toggle-switch">
+                                        <input type="checkbox" id="swap-enabled">
+                                        <span class="toggle-slider"></span>
+                                        Enable Swap Alerts
+                                    </label>
+                                    <small>Runs all day, every day, separately from the drop window</small>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="swap-wanted">Wanted Fragrances</label>
+                                    <textarea id="swap-wanted" rows="10" placeholder="Creed - Aventus&#10;MFK / Maison Francis Kurkdjian - Baccarat Rouge 540 / BR540"></textarea>
+                                    <small>One per line, as Brand - Name. Separate other spellings with /. Add !word to skip a flanker: Creed - Aventus !absolu !cologne</small>
+                                </div>
+
+                                <div class="form-grid">
+                                    <div class="form-group">
+                                        <label for="swap-subreddit">Subreddit</label>
+                                        <input type="text" id="swap-subreddit" required>
+                                        <small>Join several with +</small>
+                                    </div>
+
+                                    <div class="form-group">
+                                        <label for="swap-check-interval">Check Interval (seconds)</label>
+                                        <input type="number" id="swap-check-interval" min="60" max="3600" required>
+                                    </div>
+                                </div>
+
+                                <div class="form-actions">
+                                    <button type="submit" class="btn primary">Save Swap Alerts</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-header">
+                                <h2 class="card-title">Recent Matches</h2>
+                            </div>
+                            <div id="swap-listings"></div>
+                        </div>
+                    </div>
 
                     <!-- Website Monitor Tab -->
                     <div class="tab-content" id="website-tab">
@@ -1144,14 +1189,14 @@ mpofficial</textarea>
     <!-- Date Utilities (must load before other scripts that use it) -->
     <script src="/static/js/utils/date.js?v=26"></script>
     <!-- API Layer -->
-    <script src="/static/js/api/client.js?v=23"></script>
-    <script src="/static/js/api/endpoints.js?v=23"></script>
-    <script src="/static/js/api/services.js?v=23"></script>
+    <script src="/static/js/api/client.js?v=24"></script>
+    <script src="/static/js/api/endpoints.js?v=24"></script>
+    <script src="/static/js/api/services.js?v=24"></script>
     <!-- State Management -->
     <script src="/static/js/state.js?v=24"></script>
     <!-- Application -->
     <script src="/static/js/router.js?v=23"></script>
-    <script src="/static/js/app.js?v=23"></script>
+    <script src="/static/js/app.js?v=24"></script>
     <!-- Dashboard Modules -->
     <script src="/static/js/dashboard/utils.js?v=25"></script>
     <script src="/static/js/dashboard/display.js?v=26"></script>
@@ -1163,11 +1208,12 @@ mpofficial</textarea>
     <!-- Configuration Modules -->
     <script src="/static/js/config/reddit-config.js?v=22"></script>
     <script src="/static/js/config/notification-config.js?v=22"></script>
-    <script src="/static/js/config/detection-config.js?v=22"></script>
+    <script src="/static/js/config/detection-config.js?v=23"></script>
+    <script src="/static/js/config/swap-config.js?v=1"></script>
     <script src="/static/js/config/stock-config.js?v=22"></script>
     <script src="/static/js/config/logging-config.js?v=22"></script>
     <script src="/static/js/config/parfumo-config.js?v=28"></script>
-    <script src="/static/js/configuration.js?v=22"></script>
+    <script src="/static/js/configuration.js?v=23"></script>
     <script src="/static/js/inventory.js?v=22"></script>
 </body>
 </html>

@@ -214,6 +214,18 @@ async function saveDetectionConfig(config) {
     }
 }
 
+async function saveSwapConfig(config) {
+    try {
+        const result = await ConfigService.saveSwapConfig(config);
+        showAlert('Swap alerts saved. The monitor picks them up within a few minutes.', 'success');
+        AppState.cache.clear();
+        return result;
+    } catch (error) {
+        showAlert(`Failed to save swap alerts: ${error.message}`, 'error');
+        throw error;
+    }
+}
+
 async function saveDropWindowConfig(config) {
     try {
         const result = await ConfigService.saveDropWindowConfig(config);

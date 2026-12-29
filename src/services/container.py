@@ -9,6 +9,28 @@ import yaml
 from pathlib import Path
 
 
+def _merge(base: Dict[str, Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
+    """Merge overrides into base section by section; lists and plain values are replaced"""
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        elif value is not None or key not in base:
+            base[key] = value
+    return base
+
+
+def _legacy_env_settings() -> Dict[str, Any]:
+    """Reddit settings that .env can hold; the YAML file wins when it has them too"""
+    reddit: Dict[str, Any] = {}
+    if os.getenv('SUBREDDIT'):
+        reddit['subreddit'] = os.environ['SUBREDDIT']
+    if os.getenv('CHECK_INTERVAL'):
+        reddit['check_interval'] = int(os.environ['CHECK_INTERVAL'])
+    if os.getenv('POST_LIMIT'):
+        reddit['post_limit'] = int(os.environ['POST_LIMIT'])
+    return {'reddit': reddit}
+
+
 class ServiceContainer:
     """
     Dependency injection container for managing service instances
@@ -35,25 +57,52 @@ class ServiceContainer:
             self._config = self._load_config()
         return self._config
 
+    @property
+    def config_path(self) -> str:
+        """Path of the YAML file the web interface saves to"""
+        if isinstance(self._config_source, str):
+            return self._config_source
+        return os.path.join(os.getcwd(), 'config', 'config.yaml')
+
     def _load_config(self) -> Dict[str, Any]:
-        """Load configuration from Pydantic settings or YAML file"""
+        """
+        Load configuration: Pydantic defaults first, saved YAML settings on top
+
+        The web interface saves to the YAML file, so it has to win over the defaults.
+        """
+        config: Dict[str, Any] = {}
         if self._use_pydantic:
             try:
                 from config.settings import get_settings
-                settings = get_settings()
-                return settings.to_dict()
+                config = get_settings().to_dict()
+                _merge(config, _legacy_env_settings())
             except Exception as e:
-                print(f"Failed to load Pydantic settings, falling back to YAML: {e}")
-                self._use_pydantic = False
+                print(f"Failed to load default settings, using the YAML file alone: {e}")
+                config = {}
 
         if isinstance(self._config_source, dict):
-            return self._config_source
+            return _merge(config, self._config_source)
 
-        config_path = self._config_source or os.path.join(os.getcwd(), 'config', 'config.yaml')
-        if os.path.exists(config_path):
-            with open(config_path, 'r') as f:
-                return yaml.safe_load(f) or {}
-        return {}
+        if os.path.exists(self.config_path):
+            with open(self.config_path, 'r', encoding='utf-8') as f:
+                _merge(config, yaml.safe_load(f) or {})
+        return config
+
+    def reload_config(self) -> Dict[str, Any]:
+        """
+        Re-read the configuration and rebuild the services that copy values out of it
+
+        The config dict is updated in place, so services holding a reference see the change.
+        If the file can't be read, the error is raised and the current settings stay in force.
+        """
+        fresh = self._load_config()
+        if self._config is None:
+            self._config = fresh
+        else:
+            self._config.clear()
+            self._config.update(fresh)
+        self._instances.pop('drop_detector', None)
+        return self._config
 
     @property
     def database(self):

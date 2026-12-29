@@ -39,6 +39,7 @@ async function loadAllConfiguration() {
         populateRedditConfig(config.reddit || {});
         populateNotificationConfig(config.notifications || {});
         populateDetectionConfig(config.detection || {});
+        populateSwapConfig(config.swap_monitoring || {});
         populateDropWindowConfig(config.drop_window || {});
         populateStockMonitoringConfig(config.stock_monitoring || {});
         populateStockScheduleConfig(config.stock_schedule || {});
@@ -46,6 +47,7 @@ async function loadAllConfiguration() {
         populateLoggingConfig(config.logging || {});
 
         refreshLogUsage();
+        loadSwapListings();
         loadParfumoStatus();
     } catch (error) {
         console.error('Failed to load configuration:', error);
@@ -62,6 +64,11 @@ function bindConfigurationForms() {
     const detectionForm = document.getElementById('detection-form');
     if (detectionForm) {
         detectionForm.addEventListener('submit', handleDetectionConfigSubmit);
+    }
+
+    const swapForm = document.getElementById('swap-form');
+    if (swapForm) {
+        swapForm.addEventListener('submit', handleSwapConfigSubmit);
     }
 
     const stockForm = document.getElementById('stock-form');

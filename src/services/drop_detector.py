@@ -5,128 +5,65 @@ Drop detection engine for identifying fragrance drops in Reddit posts
 import re
 import logging
 from typing import Dict, List, Tuple, Optional
-from datetime import datetime, timedelta
-import pytz
+from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
 
 class DropDetector:
-    """Detects potential fragrance drops from Reddit posts"""
+    """
+    Detects official restock and drop posts
+
+    Only the title and flair are scored. Body text mentions restocks in every kind of
+    community post, so it says nothing about whether the post itself is a drop.
+    """
+
+    TRUSTED_AUTHOR_SCORE = 0.5
+    TITLE_KEYWORD_SCORE = 0.4
+    FLAIR_KEYWORD_SCORE = 0.4
+    TITLE_TIME_SCORE = 0.1
+    SECONDARY_KEYWORD_SCORE = 0.05
+
+    # Dates and times that official titles carry: "RESTOCK 12/4", "LIVE @ 7PM EST"
+    TIME_PATTERN = re.compile(r'\b\d{1,2}[/-]\d{1,2}\b|\b\d{1,2}(:\d{2})?\s*[ap]m\b')
 
     def __init__(self, config: Optional[Dict] = None):
-        """Initialize the drop detector with keywords and patterns
+        """
+        Initialize the drop detector
 
         Args:
             config: Optional detection configuration with keys:
-                - primary_keywords: List of primary keywords
-                - secondary_keywords: List of secondary keywords
-                - confidence_threshold: Float threshold for drop detection
-                - exclusion_keywords: List of exclusion keywords/patterns
+                - primary_keywords: Words that make a post a drop ("restock" also matches "restocked")
+                - secondary_keywords: Words that add a little confidence
+                - confidence_threshold: Minimum score that counts as a drop
+                - exclusion_keywords: Words or regexes that rule a post out
+                - trusted_authors: Reddit users who post the official drops
         """
+        if config is None:
+            from config.settings import DetectionSettings
+            config = DetectionSettings().model_dump()
 
-        # Default primary keywords that strongly indicate a drop
-        default_primary = [
-            'restock',  # Most common!
-            'restocked', 'restocking',
-            'drop', 'dropped', 'dropping', 'drops',
-            'release', 'released', 'releasing',
-            'available', 'availability',
-            'launch', 'launched', 'launching',
-            'in stock', 'back in stock',
-            'now live', 'live now',
-            'new fragrance', 'new perfume',
-            'new cologne', 'new scent'
+        self.primary_keywords = config.get('primary_keywords') or []
+        self.secondary_keywords = config.get('secondary_keywords') or []
+        self.confidence_threshold = config.get('confidence_threshold', 0.8)
+        self.trusted_authors = {author.lower() for author in config.get('trusted_authors') or []}
+        self.exclusion_patterns = [
+            self._exclusion_pattern(keyword) for keyword in config.get('exclusion_keywords') or []
         ]
 
-        # Default secondary keywords that support drop detection
-        default_secondary = [
-            'limited', 'exclusive', 'special',
-            'pre-order', 'preorder',
-            'sale', 'discount',
-            'batch', 'decant',
-            'split', 'sample',
-            'bottle', 'ml',
-            'price', 'pricing',
-            'order', 'ordering',
-            'link', 'website'
-        ]
-
-        # Default trusted authors
-        default_trusted_authors = [
-            'ayybrahamlmaocoln',
-            'wide_parsley1799',
-            'montagneparfums',  # Official account if exists
-            'mpofficial'
-        ]
-
-        # Use config values or defaults
-        if config:
-            self.primary_keywords = config.get('primary_keywords', default_primary)
-            self.secondary_keywords = config.get('secondary_keywords', default_secondary)
-            self.confidence_threshold = config.get('confidence_threshold', 0.4)
-            exclusion_keywords = config.get('exclusion_keywords', [])
-            self.trusted_authors = config.get('trusted_authors', default_trusted_authors)
-        else:
-            self.primary_keywords = default_primary
-            self.secondary_keywords = default_secondary
-            self.confidence_threshold = 0.4
-            exclusion_keywords = []
-            self.trusted_authors = default_trusted_authors
-
-        # Known vendor/brand patterns
-        self.vendor_patterns = [
-            r'montagne\s*parfums',
-            r'montagne\s*family',  # Common greeting in posts
-            r'montagne',
-            r'MP\b',
-            r'official',
-            r'announcement'
-        ]
-
-        # Time patterns that indicate drops
-        self.time_patterns = [
-            r'\d{1,2}\s*pm\s*est',  # "5pm EST", "5 PM EST"
-            r'\d{1,2}\s*pm\s*et',   # Eastern Time variants
-            r'today\s*@',            # "today @"
-            r'today\s*at',           # "today at"
-            r'\d{1,2}/\d{1,2}/\d{2,4}',  # Date format MM/DD/YY
-        ]
-
-
-        # Default exclusion patterns (false positives)
-        default_exclusion_patterns = [
-            r'looking\s+for',
-            r'where\s+to\s+buy',
-            r'anyone\s+have',
-            r'wtb',  # want to buy
-            r'wts',  # want to sell (individual sales, not official)
-            r'iso',  # in search of
-            r'recommendation',
-            r'review',
-            r'thoughts\s+on',
-            r'\[wtb\]',
-            r'\[wts\]'  # Exclude personal sales
-        ]
-
-        # Build exclusion patterns from config or use defaults
-        if exclusion_keywords:
-            # Convert simple keywords to regex patterns (escape special regex chars)
-            self.exclusion_patterns = []
-            for keyword in exclusion_keywords:
-                # If it's already a regex pattern (contains regex chars), use as-is
-                if any(char in keyword for char in ['\\', '[', ']', '(', ')', '+', '*', '?', '^', '$']):
-                    self.exclusion_patterns.append(keyword)
-                else:
-                    # Convert simple keyword to word boundary pattern
-                    escaped = re.escape(keyword)
-                    self.exclusion_patterns.append(rf'\b{escaped}\b')
-        else:
-            self.exclusion_patterns = default_exclusion_patterns
+    @staticmethod
+    def _exclusion_pattern(keyword: str) -> str:
+        """Use regexes as they are and match plain words whole"""
+        if any(char in keyword for char in '\\[]()+*?^$'):
+            return keyword
+        return rf'\b{re.escape(keyword)}\b'
 
     def detect_drop(self, post: Dict) -> Tuple[bool, float, Dict]:
         """
         Analyze a post to determine if it's a fragrance drop
+
+        A trusted author or an official flair, plus a drop keyword, reaches the default
+        threshold of 0.8. Neither one does on its own.
 
         Args:
             post: Post dictionary from Reddit client
@@ -134,95 +71,43 @@ class DropDetector:
         Returns:
             Tuple of (is_drop, confidence_score, metadata)
         """
-        title = post.get('title', '').lower()
-        text = post.get('selftext', '').lower()
-        author = post.get('author', '').lower()
+        title = (post.get('title') or '').lower()
         flair = (post.get('link_flair_text') or '').lower()
+        author = (post.get('author') or '').lower()
 
-        # Combine all text for analysis
-        full_text = f"{title} {text} {flair}"
-
-        # Check for exclusion patterns first
-        if self._has_exclusion_patterns(full_text):
+        if self._has_exclusion_patterns(f'{title}\n{flair}'):
             logger.debug(f"Post excluded due to exclusion patterns: {title[:50]}")
             return False, 0.0, {'reason': 'exclusion_pattern'}
 
-        # Calculate confidence score
+        title_matches = self._find_keyword_matches(title, self.primary_keywords)
+        flair_matches = self._find_keyword_matches(flair, self.primary_keywords)
+        secondary_matches = self._find_keyword_matches(title, self.secondary_keywords)
+        trusted = author in self.trusted_authors
+        time_match = bool(self.TIME_PATTERN.search(title))
+
         score = 0.0
+        if trusted:
+            score += self.TRUSTED_AUTHOR_SCORE
+        if title_matches:
+            score += self.TITLE_KEYWORD_SCORE
+        if flair_matches:
+            score += self.FLAIR_KEYWORD_SCORE
+        if time_match:
+            score += self.TITLE_TIME_SCORE
+        if secondary_matches:
+            score += self.SECONDARY_KEYWORD_SCORE
+        confidence = round(min(score, 1.0), 2)
+
         metadata = {
-            'primary_matches': [],
-            'secondary_matches': [],
-            'vendor_match': False,
-            'author_reputation': False,
-            'time_match': False,
-            'flair_match': None,
-            'drop_time': None  # Will be populated if time is found
+            'primary_matches': list(dict.fromkeys(title_matches + flair_matches)),
+            'secondary_matches': secondary_matches,
+            'author_reputation': trusted,
+            'time_match': time_match,
+            'flair_match': flair if flair_matches else None,
+            'drop_time': self.extract_drop_time(post)
         }
 
-        # Extract drop time if present
-        drop_time = self.extract_drop_time(post)
-        if drop_time:
-            metadata['drop_time'] = drop_time
-            logger.info(f"Extracted drop time: {drop_time['time_string']}")
-
-        # HIGHEST PRIORITY: Check if author is trusted
-        if author in self.trusted_authors:
-            score += 0.6  # Very high confidence for trusted authors
-            metadata['author_reputation'] = True
-            metadata['trusted_author'] = author
-
-        # Check for 'restock' in title (extremely strong signal)
-        if 'restock' in title:
-            score += 0.5
-            metadata['primary_matches'].append('RESTOCK IN TITLE')
-
-        # Check for time patterns (strong signal for drops)
-        if self._has_time_patterns(full_text):
-            score += 0.3
-            metadata['time_match'] = True
-
-        # Check primary keywords (high weight)
-        primary_matches = self._find_keyword_matches(full_text, self.primary_keywords)
-        if primary_matches:
-            score += 0.2 * min(len(primary_matches), 3)  # Reduced weight since we check restock separately
-            metadata['primary_matches'].extend(primary_matches)
-
-        # Check secondary keywords (lower weight)
-        secondary_matches = self._find_keyword_matches(full_text, self.secondary_keywords)
-        if secondary_matches:
-            score += 0.1 * min(len(secondary_matches), 5)  # Cap at 5 matches
-            metadata['secondary_matches'] = secondary_matches
-
-        # Check vendor patterns
-        if self._has_vendor_patterns(full_text):
-            score += 0.3
-            metadata['vendor_match'] = True
-
-        # Additional vendor check if not already caught by trusted authors
-        if not metadata['author_reputation'] and self._is_known_vendor(author):
-            score += 0.2
-            metadata['author_reputation'] = True
-
-        # Check for flair indicators (especially ⭐️RESTOCK⭐️)
-        if flair:
-            if 'restock' in flair:
-                score += 0.4  # High weight for restock flair
-                metadata['flair_match'] = flair
-            elif any(word in flair for word in ['drop', 'release', 'news', 'announcement']):
-                score += 0.2
-                metadata['flair_match'] = flair
-
-        # Check for links (drops often include purchase links)
-        if self._has_purchase_links(text):
-            score += 0.1
-            metadata['has_links'] = True
-
-        # Normalize score to 0-1 range
-        confidence = min(score, 1.0)
-
-        # Determine if it's a drop using configured threshold
         is_drop = confidence >= self.confidence_threshold
-
         if is_drop:
             logger.info(f"Drop detected: {title[:50]}... (confidence: {confidence:.2f})")
         else:
@@ -230,52 +115,17 @@ class DropDetector:
 
         return is_drop, confidence, metadata
 
-    def _find_keyword_matches(self, text: str, keywords: List[str]) -> List[str]:
-        """Find which keywords are present in the text"""
-        matches = []
-        for keyword in keywords:
-            if keyword in text:
-                matches.append(keyword)
-        return matches
+    @staticmethod
+    def _find_keyword_matches(text: str, keywords: List[str]) -> List[str]:
+        """Find whole-word keywords, allowing endings such as restocks, restocked and dropping"""
+        return [
+            keyword for keyword in keywords
+            if re.search(rf'\b{re.escape(keyword.lower())}(s|p?ed|p?ing)?\b', text)
+        ]
 
     def _has_exclusion_patterns(self, text: str) -> bool:
         """Check if text contains exclusion patterns"""
-        for pattern in self.exclusion_patterns:
-            if re.search(pattern, text, re.IGNORECASE):
-                return True
-        return False
-
-    def _has_vendor_patterns(self, text: str) -> bool:
-        """Check if text contains vendor patterns"""
-        for pattern in self.vendor_patterns:
-            if re.search(pattern, text, re.IGNORECASE):
-                return True
-        return False
-
-    def _has_time_patterns(self, text: str) -> bool:
-        """Check if text contains time-related patterns for drops"""
-        for pattern in self.time_patterns:
-            if re.search(pattern, text, re.IGNORECASE):
-                return True
-        return False
-
-    def _is_known_vendor(self, author: str) -> bool:
-        """Check if author is a known vendor account"""
-        # This is now mostly handled by trusted_authors
-        # Keep this for backward compatibility
-        return author in self.trusted_authors
-
-    def _has_purchase_links(self, text: str) -> bool:
-        """Check if text contains purchase-related links"""
-        link_patterns = [
-            r'https?://[^\s]+',
-            r'www\.[^\s]+',
-            r'\[.*\]\(.*\)',  # Reddit markdown links
-        ]
-        for pattern in link_patterns:
-            if re.search(pattern, text):
-                return True
-        return False
+        return any(re.search(pattern, text, re.IGNORECASE) for pattern in self.exclusion_patterns)
 
     def batch_detect(self, posts: List[Dict]) -> List[Dict]:
         """

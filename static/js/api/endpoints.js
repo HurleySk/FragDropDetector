@@ -57,11 +57,17 @@ const endpoints = {
         reddit: () => '/api/config/reddit',
         notifications: () => '/api/config/notifications',
         detection: () => '/api/config/detection',
+        swap: () => '/api/config/swap',
         dropWindow: () => '/api/config/drop-window',
         stockMonitoring: () => '/api/config/stock-monitoring',
         stockSchedule: () => '/api/config/stock-schedule',
         parfumo: () => '/api/config/parfumo',
         logging: () => '/api/config/logging'
+    },
+
+    // Swap listing endpoints
+    swap: {
+        listings: () => '/api/swap/listings'
     },
 
     // Logging endpoints

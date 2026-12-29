@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from services.log_manager import LogManager
 from config.constants import WebServerConfig
-from api.routes import health, status, drops, stock, config, logs, test, parfumo
+from api.routes import health, status, drops, stock, config, logs, test, parfumo, swap
 
 
 def setup_logging():
@@ -133,6 +133,7 @@ app.include_router(config.router)
 app.include_router(logs.router)
 app.include_router(test.router)
 app.include_router(parfumo.router)
+app.include_router(swap.router)
 
 
 @app.get("/", response_class=HTMLResponse)

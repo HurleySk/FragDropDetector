@@ -97,6 +97,16 @@ const ConfigService = {
         return result;
     },
 
+    async saveSwapConfig(config) {
+        const result = await apiClient.post(endpoints.config.swap(), config);
+        apiClient.clearCache('/api/config');
+        return result;
+    },
+
+    async getSwapListings() {
+        return await apiClient.get(endpoints.swap.listings(), { cache: false });
+    },
+
     async saveDropWindowConfig(config) {
         const result = await apiClient.post(endpoints.config.dropWindow(), config);
         apiClient.clearCache('/api/config');

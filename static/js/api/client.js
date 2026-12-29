@@ -103,7 +103,9 @@ class ApiClient {
                         detail: `HTTP ${response.status}: ${response.statusText}`
                     }));
                     throw new ApiError(
-                        error.detail || `Request failed with status ${response.status}`,
+                        (Array.isArray(error.detail)
+                            ? error.detail.map(item => item.msg.replace(/^Value error, /, '')).join('; ')
+                            : error.detail) || `Request failed with status ${response.status}`,
                         response.status,
                         error
                     );

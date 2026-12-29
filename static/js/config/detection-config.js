@@ -9,7 +9,7 @@ function populateDetectionConfig(config) {
     document.getElementById('exclusion-keywords').value = exclusionKeywords.join('\n');
     document.getElementById('trusted-authors').value = trustedAuthors.join('\n');
 
-    const threshold = config.confidence_threshold || 0.4;
+    const threshold = config.confidence_threshold ?? 0.8;
     document.getElementById('confidence-threshold').value = threshold;
     document.getElementById('confidence-value').textContent = threshold;
 }

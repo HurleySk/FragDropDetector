@@ -14,9 +14,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
 from api.models import (
     RedditConfig, NotificationConfig, DetectionConfig,
     DropWindowConfig, StockMonitoringConfig, StockScheduleConfig,
-    LoggingConfig
+    LoggingConfig, SwapConfig
 )
 from api.services.config_service import get_config_service
+from config.settings import DetectionSettings, SwapMonitoringSettings
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["config"])
@@ -75,12 +76,11 @@ async def get_config():
                 "pushover_user_key": os.getenv('PUSHOVER_USER_KEY', ''),
                 "discord_webhook_url": os.getenv('DISCORD_WEBHOOK_URL', '')
             },
-            "detection": yaml_config.get('detection', {
-                "primary_keywords": ["drop", "dropped", "release", "available", "launch"],
-                "secondary_keywords": ["limited", "exclusive", "sale", "batch", "decant"],
-                "confidence_threshold": 0.4,
-                "exclusion_keywords": []
-            }),
+            "detection": yaml_config.get('detection', DetectionSettings().model_dump()),
+            "swap_monitoring": {
+                **SwapMonitoringSettings().model_dump(),
+                **yaml_config.get('swap_monitoring', {})
+            },
             "drop_window": yaml_config.get('drop_window', {
                 "enabled": True,
                 "timezone": "America/New_York",
@@ -225,6 +225,16 @@ async def update_detection_config(config: DetectionConfig):
     except Exception as e:
         logger.error("Failed to update detection config", error=str(e))
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/api/config/swap")
+async def update_swap_config(config: SwapConfig):
+    """Update swap alert configuration with validation"""
+    if not get_config_service().update_section("swap_monitoring", config.model_dump(), merge=False):
+        raise HTTPException(status_code=500, detail="Failed to save configuration")
+
+    logger.info("Swap configuration updated", enabled=config.enabled, wanted=len(config.wanted))
+    return {"success": True, "message": "Swap alert configuration updated successfully"}
 
 
 @router.post("/api/config/drop-window")

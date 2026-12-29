@@ -32,7 +32,8 @@ class DetectionSettings(BaseSettings):
     primary_keywords: List[str] = Field(default=["drop", "restock"])
     secondary_keywords: List[str] = Field(default=["limited"])
     exclusion_keywords: List[str] = Field(
-        default=["looking for", "where to buy", "wtb", "wts", "iso", "recommendation", "review"]
+        default=["looking for", "where to buy", "wtb", "wts", "iso", "recommendation", "review",
+                 "decant", "decants", "montagnedecants"]
     )
     known_vendors: List[str] = Field(default=["montagneparfums", "montagne_parfums"])
     trusted_authors: List[str] = Field(
@@ -172,6 +173,16 @@ class StockScheduleSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="STOCK_SCHEDULE_")
 
 
+class SwapMonitoringSettings(BaseSettings):
+    """Alerts for wanted fragrances listed on a swap subreddit"""
+    enabled: bool = Field(default=True)
+    subreddit: str = Field(default="fragranceswap")
+    check_interval: int = Field(default=300, ge=60, le=3600)
+    wanted: List[str] = Field(default=[])
+
+    model_config = SettingsConfigDict(env_prefix="SWAP_")
+
+
 class AppSettings(BaseSettings):
     """Main application settings"""
     advanced: AdvancedSettings = Field(default_factory=AdvancedSettings)
@@ -185,6 +196,7 @@ class AppSettings(BaseSettings):
     reddit: RedditSettings = Field(default_factory=RedditSettings)
     stock_monitoring: StockMonitoringSettings = Field(default_factory=StockMonitoringSettings)
     stock_schedule: StockScheduleSettings = Field(default_factory=StockScheduleSettings)
+    swap_monitoring: SwapMonitoringSettings = Field(default_factory=SwapMonitoringSettings)
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -217,7 +229,8 @@ class AppSettings(BaseSettings):
                 **self.stock_monitoring.model_dump(exclude={'notifications'}),
                 'notifications': self.stock_monitoring.notifications.model_dump()
             },
-            'stock_schedule': self.stock_schedule.model_dump()
+            'stock_schedule': self.stock_schedule.model_dump(),
+            'swap_monitoring': self.swap_monitoring.model_dump()
         }
 
 

@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from typing import Optional, Dict, List, Any
 from contextlib import contextmanager
-from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, DateTime, Text
+from sqlalchemy import create_engine, Column, Integer, String, Float, Boolean, DateTime, Text, UniqueConstraint
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 import logging
@@ -110,6 +110,23 @@ class StockChange(Base):
     new_value = Column(String(500))  # New price or stock status
     detected_at = Column(DateTime, default=datetime.utcnow)
     notified = Column(Boolean, default=False)
+
+
+class SwapListing(Base):
+    """A wanted fragrance found in a swap subreddit post"""
+    __tablename__ = 'swap_listings'
+    __table_args__ = (UniqueConstraint('post_reddit_id', 'wanted'),)
+
+    id = Column(Integer, primary_key=True)
+    post_reddit_id = Column(String(10), nullable=False, index=True)
+    wanted = Column(String(200), nullable=False)
+    title = Column(String(300), nullable=False)
+    author = Column(String(50))
+    url = Column(String(500))
+    listing_text = Column(Text)
+    created_utc = Column(Float)
+    notified = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Database:
@@ -365,6 +382,41 @@ class Database:
             return result
         finally:
             session.close()
+
+    def get_notified_swap_items(self, post_reddit_id: str) -> set:
+        """Get the wanted fragrances already alerted for a swap post"""
+        with self.session() as session:
+            rows = session.query(SwapListing.wanted).filter_by(post_reddit_id=post_reddit_id, notified=True)
+            return {wanted for (wanted,) in rows}
+
+    def save_swap_listing(self, post: Dict[str, Any], wanted: str, listing_text: str, notified: bool) -> None:
+        """Save a wanted fragrance found in a swap post, or update it if it's already saved"""
+        with self.session() as session:
+            row = session.query(SwapListing).filter_by(post_reddit_id=post['id'], wanted=wanted).first()
+            if row is None:
+                row = SwapListing(post_reddit_id=post['id'], wanted=wanted)
+                session.add(row)
+            row.title = post['title']
+            row.author = post.get('author')
+            row.url = post.get('url')
+            row.listing_text = listing_text
+            row.created_utc = post.get('created_utc')
+            row.notified = notified
+
+    def get_recent_swap_listings(self, limit: int = 20) -> List[Dict[str, Any]]:
+        """Get recently found swap listings, newest first"""
+        with self.session() as session:
+            rows = session.query(SwapListing).order_by(SwapListing.created_utc.desc()).limit(limit).all()
+            return [{
+                'id': row.id,
+                'wanted': row.wanted,
+                'title': row.title,
+                'author': row.author,
+                'url': row.url,
+                'listing_text': row.listing_text,
+                'notified': row.notified,
+                'created_at': self.timezone_manager.to_iso_with_tz(row.created_at)
+            } for row in rows]
 
     def save_fragrance_stock(self, fragrance_data: dict):
         """Save or update fragrance stock data"""
