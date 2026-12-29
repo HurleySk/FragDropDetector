@@ -41,7 +41,6 @@ async function handleDetectionConfigSubmit(e) {
         primary_keywords: primaryKeywords,
         secondary_keywords: secondaryKeywords,
         confidence_threshold: parseFloat(document.getElementById('confidence-threshold').value),
-        known_vendors: ['montagneparfums', 'montagne_parfums'],
         exclusion_keywords: exclusionKeywords,
         trusted_authors: trustedAuthors
     };

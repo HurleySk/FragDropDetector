@@ -1028,14 +1028,6 @@ mpofficial</textarea>
                                     <span id="total-log-size">0 MB</span>
                                 </div>
                                 <div class="stat-item">
-                                    <label>Logs Directory:</label>
-                                    <span id="logs-dir-size">0 MB</span>
-                                </div>
-                                <div class="stat-item">
-                                    <label>Cache Directory:</label>
-                                    <span id="cache-dir-size">0 MB</span>
-                                </div>
-                                <div class="stat-item">
                                     <label>File Count:</label>
                                     <span id="log-file-count">0</span>
                                 </div>
@@ -1102,7 +1094,7 @@ mpofficial</textarea>
                                         <span class="toggle-slider"></span>
                                         Enable Automatic Cleanup
                                     </label>
-                                    <small>Automatically clean up old logs and cache files</small>
+                                    <small>Automatically clean up old logs</small>
                                 </div>
 
                                 <div class="form-grid">
@@ -1123,12 +1115,6 @@ mpofficial</textarea>
                                         <input type="number" id="cleanup-interval" min="1" max="168" value="24">
                                         <small>Run automatic cleanup every N hours</small>
                                     </div>
-
-                                    <div class="form-group">
-                                        <label>Cache Max Age (Days)</label>
-                                        <input type="number" id="cache-max-age" min="1" max="30" value="7">
-                                        <small>Delete cached files older than this</small>
-                                    </div>
                                 </div>
 
                                 <div class="form-group">
@@ -1138,15 +1124,6 @@ mpofficial</textarea>
                                         Compress Old Logs
                                     </label>
                                     <small>Compress old logs with gzip to save space</small>
-                                </div>
-
-                                <div class="form-group">
-                                    <label class="toggle-switch">
-                                        <input type="checkbox" id="clean-cache" checked>
-                                        <span class="toggle-slider"></span>
-                                        Clean Cache Directory
-                                    </label>
-                                    <small>Also clean up old cache files during cleanup</small>
                                 </div>
 
                                 <div class="form-actions">
@@ -1204,14 +1181,14 @@ mpofficial</textarea>
     <script src="/static/js/dashboard/status.js?v=25"></script>
     <script src="/static/js/dashboard/data.js?v=25"></script>
     <script src="/static/js/dashboard-main.js?v=25"></script>
-    <script src="/static/js/activity.js?v=26"></script>
+    <script src="/static/js/activity.js?v=27"></script>
     <!-- Configuration Modules -->
     <script src="/static/js/config/reddit-config.js?v=22"></script>
     <script src="/static/js/config/notification-config.js?v=22"></script>
-    <script src="/static/js/config/detection-config.js?v=23"></script>
+    <script src="/static/js/config/detection-config.js?v=24"></script>
     <script src="/static/js/config/swap-config.js?v=1"></script>
     <script src="/static/js/config/stock-config.js?v=22"></script>
-    <script src="/static/js/config/logging-config.js?v=22"></script>
+    <script src="/static/js/config/logging-config.js?v=23"></script>
     <script src="/static/js/config/parfumo-config.js?v=28"></script>
     <script src="/static/js/configuration.js?v=23"></script>
     <script src="/static/js/inventory.js?v=22"></script>

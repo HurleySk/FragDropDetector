@@ -9,9 +9,7 @@ function populateLoggingConfig(config) {
     document.getElementById('max-age-days').value = autoCleanup.max_age_days || 30;
     document.getElementById('max-total-size').value = autoCleanup.max_total_size_mb || 100;
     document.getElementById('cleanup-interval').value = autoCleanup.cleanup_interval_hours || 24;
-    document.getElementById('cache-max-age').value = autoCleanup.cache_max_age_days || 7;
     document.getElementById('compress-old-logs').checked = autoCleanup.compress_old_logs !== false;
-    document.getElementById('clean-cache').checked = autoCleanup.clean_cache !== false;
 }
 
 async function saveLoggingConfig(event) {
@@ -28,9 +26,7 @@ async function saveLoggingConfig(event) {
             max_age_days: parseInt(document.getElementById('max-age-days').value),
             max_total_size_mb: parseInt(document.getElementById('max-total-size').value),
             cleanup_interval_hours: parseInt(document.getElementById('cleanup-interval').value),
-            compress_old_logs: document.getElementById('compress-old-logs').checked,
-            clean_cache: document.getElementById('clean-cache').checked,
-            cache_max_age_days: parseInt(document.getElementById('cache-max-age').value)
+            compress_old_logs: document.getElementById('compress-old-logs').checked
         }
     };
 
@@ -66,8 +62,6 @@ async function refreshLogUsage() {
         const usage = await response.json();
 
         document.getElementById('total-log-size').textContent = `${usage.total_mb.toFixed(2)} MB`;
-        document.getElementById('logs-dir-size').textContent = `${usage.logs_dir_mb.toFixed(2)} MB`;
-        document.getElementById('cache-dir-size').textContent = `${usage.cache_dir_mb.toFixed(2)} MB`;
         document.getElementById('log-file-count').textContent = usage.file_count;
 
         if (usage.oldest_file) {

@@ -1,434 +1,259 @@
 """
 Notification services for FragDropDetector
+
+An alert is a dictionary with title, author and url. Swap alerts add swap_items and subreddit,
+stock alerts have the author 'Stock Monitor', and everything else is a drop from Reddit.
 """
 
 import logging
-import requests
-import json
+import os
+import smtplib
 import time
-from typing import Dict, List, Optional, Any
-from datetime import datetime
-from html import escape
-from pathlib import Path
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
+from email.mime.text import MIMEText
+from html import escape
+from typing import Any, Dict, List
+
+import requests
+
+from config.store import get_credential
 
 logger = logging.getLogger(__name__)
 
+STOCK_AUTHOR = 'Stock Monitor'
+TEST_ALERT = {
+    'title': 'Test Notification - FragDropDetector',
+    'author': 'System',
+    'confidence': 1.0,
+    'url': 'https://reddit.com/r/MontagneParfums',
+    'detection_metadata': {'primary_matches': ['test', 'notification']},
+    'selftext': 'This is a test notification from FragDropDetector.'
+}
 
-def _swap_lines(drop: Dict) -> str:
+
+def _swap_title(alert: Dict[str, Any]) -> str:
+    """Name the wanted fragrances found in a listing"""
+    return f"Swap: {', '.join(item['wanted'] for item in alert['swap_items'])}"
+
+
+def _swap_lines(alert: Dict[str, Any]) -> str:
     """List each wanted fragrance with the seller's own line, which has the size and price"""
     return '\n'.join(
         f"{item['wanted']}: {item['text']}" if item['text'] else item['wanted']
-        for item in drop['swap_items']
+        for item in alert['swap_items']
     )
 
 
 class NotificationService(ABC):
-    """
-    Base notification service class with retry logic and error handling
-    """
+    """Sends alerts through one service, retrying when that fails"""
 
-    def __init__(self, max_retries: int = 3, retry_delay: int = 2):
-        """
-        Initialize base notification service
+    name: str
 
-        Args:
-            max_retries: Maximum number of retry attempts
-            retry_delay: Delay between retries in seconds
-        """
+    def __init__(self, max_retries: int = 3, retry_delay: float = 2) -> None:
         self.max_retries = max_retries
         self.retry_delay = retry_delay
-        self._last_error: Optional[str] = None
 
     @abstractmethod
-    def _send_notification(self, drop: Dict) -> bool:
-        """
-        Internal method to send notification (must be implemented by subclasses)
+    def _deliver(self, alert: Dict[str, Any]) -> None:
+        """Send the alert once, raising if the service doesn't accept it"""
 
-        Args:
-            drop: Drop dictionary
-
-        Returns:
-            True if successful, False otherwise
-        """
-        pass
-
-    @abstractmethod
-    def send_test(self) -> bool:
-        """
-        Send a test notification (must be implemented by subclasses)
-
-        Returns:
-            True if successful, False otherwise
-        """
-        pass
-
-    def send(self, drop: Dict) -> bool:
-        """
-        Send notification with retry logic
-
-        Args:
-            drop: Drop dictionary
-
-        Returns:
-            True if successful, False otherwise
-        """
-        for attempt in range(self.max_retries):
+    def send(self, alert: Dict[str, Any]) -> bool:
+        """Send an alert; returns False if every attempt failed"""
+        for attempt in range(1, self.max_retries + 1):
             try:
-                success = self._send_notification(drop)
-                if success:
-                    self._last_error = None
-                    return True
-
-                if attempt < self.max_retries - 1:
-                    logger.warning(
-                        f"{self.__class__.__name__}: Attempt {attempt + 1} failed, "
-                        f"retrying in {self.retry_delay}s..."
-                    )
-                    time.sleep(self.retry_delay * (attempt + 1))  # Exponential backoff
-
+                self._deliver(alert)
+                logger.info(f"{self.name} notification sent for: {alert['title'][:50]}")
+                return True
             except Exception as e:
-                self._last_error = str(e)
-                logger.error(f"{self.__class__.__name__} error on attempt {attempt + 1}: {e}")
-
-                if attempt < self.max_retries - 1:
-                    time.sleep(self.retry_delay * (attempt + 1))
-                else:
-                    return False
-
-        logger.error(f"{self.__class__.__name__}: All {self.max_retries} attempts failed")
+                logger.error(f"{self.name} attempt {attempt} of {self.max_retries} failed: {e}")
+                if attempt < self.max_retries:
+                    time.sleep(self.retry_delay * attempt)
         return False
 
-    def get_last_error(self) -> Optional[str]:
-        """Get the last error message"""
-        return self._last_error
+    def send_test(self) -> bool:
+        """Send a test notification"""
+        return self.send(TEST_ALERT)
 
-    def validate_config(self) -> bool:
-        """
-        Validate notifier configuration (can be overridden by subclasses)
 
-        Returns:
-            True if configuration is valid
-        """
-        return True
+def _post(url: str, **kwargs: Any) -> None:
+    """Post to a web service, raising with its explanation if it refuses"""
+    response = requests.post(url, timeout=10, **kwargs)
+    if response.status_code not in (200, 204):
+        raise RuntimeError(f"{response.status_code} - {response.text}")
 
 
 class PushoverNotifier(NotificationService):
     """Pushover notification service - Best for iOS"""
 
-    def __init__(self, app_token: str, user_key: str, max_retries: int = 3, retry_delay: int = 2):
-        """Initialize Pushover notifier"""
-        super().__init__(max_retries, retry_delay)
+    name = 'Pushover'
+
+    def __init__(self, app_token: str, user_key: str, **retry: Any) -> None:
+        super().__init__(**retry)
         self.app_token = app_token
         self.user_key = user_key
-        logger.info("Pushover notifier initialized")
 
-    def validate_config(self) -> bool:
-        """Validate Pushover configuration"""
-        return bool(self.app_token and self.user_key)
+    def _deliver(self, alert: Dict[str, Any]) -> None:
+        """Send the alert once"""
+        author = alert.get('author', 'Unknown')
+        priority, sound, url_title = 1, 'cashregister', 'View on Reddit'
 
-    def _send_notification(self, drop: Dict) -> bool:
-        """Internal method to send notification via Pushover"""
-        # Detect if this is a stock notification (author = 'Stock Monitor')
-        is_stock_notification = drop.get('author') == 'Stock Monitor'
-        priority, sound = 1, "cashregister"
-
-        if drop.get('swap_items'):
+        if alert.get('swap_items'):
             # Swap listings arrive around the clock, so these respect the phone's quiet hours
-            title = f"Swap: {', '.join(item['wanted'] for item in drop['swap_items'])}"[:250]
-            message = f"{_swap_lines(drop)}\n\n{drop['title'][:150]}\nu/{drop.get('author', 'Unknown')}"[:1024]
-            url_title = "View on Reddit"
-            priority, sound = 0, "pushover"
-        elif is_stock_notification:
-            # Stock notification formatting
-            title = f"🛍️ {drop['title']}"
-            message = drop.get('message', drop['title'])
-            metadata = drop.get('detection_metadata', {})
-            price = metadata.get('price', '')
-            if price:
-                message += f"\n\nPrice: {price}"
-            url_title = "View Product"
+            title = _swap_title(alert)[:250]
+            message = f"{_swap_lines(alert)}\n\n{alert['title'][:150]}\nu/{author}"[:1024]
+            priority, sound = 0, 'pushover'
+        elif author == STOCK_AUTHOR:
+            title = f"🛍️ {alert['title']}"
+            message = f"{alert['title']}\n\nPrice: {alert['detection_metadata']['price']}"
+            url_title = 'View Product'
         else:
-            # Reddit drop notification formatting
-            title = f"🚨 FragDrop: {drop.get('author', 'Unknown')}"
-            message = f"{drop['title'][:100]}\n\nConfidence: {drop.get('confidence', 0) * 100:.0f}%"
-            url_title = "View on Reddit"
+            title = f"🚨 FragDrop: {author}"
+            message = f"{alert['title'][:100]}\n\nConfidence: {alert.get('confidence', 0) * 100:.0f}%"
 
-        data = {
-            "token": self.app_token,
-            "user": self.user_key,
-            "title": title,
-            "message": message,
-            "url": drop.get("url", ""),
-            "url_title": url_title,
-            "priority": priority,
-            "sound": sound
-        }
-
-        response = requests.post(
-            "https://api.pushover.net/1/messages.json",
-            data=data,
-            timeout=10
-        )
-
-        if response.status_code == 200:
-            logger.info(f"Pushover notification sent for: {drop['title'][:50]}...")
-            return True
-        else:
-            logger.error(f"Pushover API error: {response.text}")
-            return False
-
-    def send_test(self) -> bool:
-        """Send a test notification via Pushover"""
-        test_drop = {
-            'title': 'Test Notification - FragDropDetector',
-            'author': 'System',
-            'confidence': 1.0,
-            'url': 'https://reddit.com/r/MontagneParfums'
-        }
-        return self.send(test_drop)
+        _post('https://api.pushover.net/1/messages.json', data={
+            'token': self.app_token,
+            'user': self.user_key,
+            'title': title,
+            'message': message,
+            'url': alert.get('url', ''),
+            'url_title': url_title,
+            'priority': priority,
+            'sound': sound
+        })
 
 
 class DiscordWebhookNotifier(NotificationService):
     """Discord webhook notification service"""
 
-    def __init__(self, webhook_url: str, max_retries: int = 3, retry_delay: int = 2):
-        """Initialize Discord notifier"""
-        super().__init__(max_retries, retry_delay)
+    name = 'Discord'
+
+    def __init__(self, webhook_url: str, **retry: Any) -> None:
+        super().__init__(**retry)
         self.webhook_url = webhook_url
-        logger.info("Discord webhook notifier initialized")
 
-    def validate_config(self) -> bool:
-        """Validate Discord configuration"""
-        return bool(self.webhook_url and self.webhook_url.startswith('https://'))
+    def _deliver(self, alert: Dict[str, Any]) -> None:
+        """Send the alert once"""
+        author = alert.get('author', 'Unknown')
+        metadata = alert.get('detection_metadata', {})
+        embed: Dict[str, Any] = {'url': alert.get('url', ''), 'footer': {'text': 'FragDropDetector'}}
+        payload: Dict[str, Any] = {'embeds': [embed]}
 
-    def _send_notification(self, drop: Dict) -> bool:
-        """Internal method to send notification to Discord"""
-        if drop.get('swap_items'):
-            return self._post(drop, {
-                "content": f"Wanted fragrance listed on r/{drop['subreddit']}",
-                "embeds": [{
-                    "title": drop['title'][:250],
-                    "url": drop.get('url', ''),
-                    "color": 5793266,
-                    "description": _swap_lines(drop)[:2000],
-                    "author": {"name": f"u/{drop.get('author', 'Unknown')}"},
-                    "footer": {"text": "FragDropDetector"}
-                }]
+        if alert.get('swap_items'):
+            payload['content'] = f"Wanted fragrance listed on r/{alert['subreddit']}"
+            embed.update({
+                'title': alert['title'][:250],
+                'color': 5793266,
+                'description': _swap_lines(alert)[:2000],
+                'author': {'name': f'u/{author}'}
             })
-
-        if drop.get('author') == 'Stock Monitor':
-            embed = {
-                "title": f"🛍️ {drop['title']}"[:250],
-                "url": drop.get('url', ''),
-                "color": 5763719,
-                "footer": {"text": "FragDropDetector"}
-            }
-            price = drop.get('detection_metadata', {}).get('price')
-            if price:
-                embed["fields"] = [{"name": "Price", "value": str(price), "inline": True}]
-            return self._post(drop, {"embeds": [embed]})
-
-        # Build embed
-        confidence = drop.get('confidence', 0) * 100
-        metadata = drop.get('detection_metadata', {})
-        keywords = ', '.join(metadata.get('primary_matches', [])[:3]) if metadata.get('primary_matches') else 'N/A'
-
-        embed = {
-            "title": f"🚨 {drop['title'][:100]}",
-            "url": drop.get('url', ''),
-            "color": 16725806,
-            "author": {
-                "name": f"u/{drop.get('author', 'Unknown')}",
-                "url": f"https://reddit.com/u/{drop.get('author', '')}"
-            },
-            "fields": [
-                {
-                    "name": "Confidence",
-                    "value": f"{confidence:.0f}%",
-                    "inline": True
-                },
-                {
-                    "name": "Keywords",
-                    "value": keywords,
-                    "inline": True
-                }
-            ],
-            "footer": {
-                "text": "FragDropDetector"
-            },
-            "timestamp": datetime.utcnow().isoformat()
-        }
-
-        payload = {
-            "content": "@everyone New fragrance drop detected!",
-            "embeds": [embed]
-        }
-        return self._post(drop, payload)
-
-    def _post(self, drop: Dict, payload: Dict) -> bool:
-        """Post a payload to the webhook"""
-        response = requests.post(
-            self.webhook_url,
-            json=payload,
-            headers={"Content-Type": "application/json"},
-            timeout=10
-        )
-
-        if response.status_code in [200, 204]:
-            logger.info(f"Discord notification sent for: {drop['title'][:50]}...")
-            return True
+        elif author == STOCK_AUTHOR:
+            embed.update({
+                'title': f"🛍️ {alert['title']}"[:250],
+                'color': 5763719,
+                'fields': [{'name': 'Price', 'value': metadata['price'], 'inline': True}]
+            })
         else:
-            logger.error(f"Discord webhook error: {response.status_code} - {response.text}")
-            return False
-
-    def send_test(self) -> bool:
-        """Send a test notification to Discord"""
-        test_drop = {
-            'title': 'Test Notification - FragDropDetector',
-            'author': 'System',
-            'confidence': 1.0,
-            'url': 'https://reddit.com/r/MontagneParfums',
-            'detection_metadata': {
-                'primary_matches': ['test', 'notification']
-            }
-        }
-        return self.send(test_drop)
+            payload['content'] = '@everyone New fragrance drop detected!'
+            embed.update({
+                'title': f"🚨 {alert['title'][:100]}",
+                'color': 16725806,
+                'author': {'name': f'u/{author}', 'url': f'https://reddit.com/u/{author}'},
+                'fields': [
+                    {'name': 'Confidence', 'value': f"{alert.get('confidence', 0) * 100:.0f}%", 'inline': True},
+                    {'name': 'Keywords', 'value': _keywords(alert) or 'N/A', 'inline': True}
+                ],
+                'timestamp': datetime.now(timezone.utc).isoformat()
+            })
+        _post(self.webhook_url, json=payload)
 
 
 class EmailNotifier(NotificationService):
     """Email notification service"""
 
+    name = 'Email'
+
     def __init__(self, smtp_server: str, smtp_port: int, sender: str, password: str,
-                 recipients: List[str], max_retries: int = 3, retry_delay: int = 2):
-        """Initialize email notifier"""
-        super().__init__(max_retries, retry_delay)
-        import smtplib
+                 recipients: List[str], **retry: Any) -> None:
+        super().__init__(**retry)
         self.smtp_server = smtp_server
         self.smtp_port = smtp_port
         self.sender = sender
         self.password = password
         self.recipients = recipients
-        logger.info(f"Email notifier initialized with {len(recipients)} recipients")
 
-    def validate_config(self) -> bool:
-        """Validate email configuration"""
-        return bool(
-            self.smtp_server and
-            self.smtp_port and
-            self.sender and
-            self.password and
-            self.recipients
-        )
+    def _deliver(self, alert: Dict[str, Any]) -> None:
+        """Send the alert once"""
+        subject = _swap_title(alert) if alert.get('swap_items') else alert['title']
+        message = MIMEText(self._format_email_html(alert), 'html')
+        message['Subject'] = ' '.join(subject.split())[:150]
+        message['From'] = self.sender
+        message['To'] = ', '.join(self.recipients)
 
-    def _send_notification(self, drop: Dict) -> bool:
-        """Internal method to send email notification"""
-        import smtplib
-        from email.mime.text import MIMEText
-        from email.mime.multipart import MIMEMultipart
-
-        msg = MIMEMultipart('alternative')
-        if drop.get('swap_items'):
-            msg['Subject'] = f"Swap: {', '.join(item['wanted'] for item in drop['swap_items'])}"[:150]
-        else:
-            msg['Subject'] = f"🚨 FragDrop Alert: {drop['title'][:50]}..."
-        msg['From'] = self.sender
-        msg['To'] = ', '.join(self.recipients)
-
-        html_content = self._format_email_html(drop)
-        html_part = MIMEText(html_content, 'html')
-        msg.attach(html_part)
-
-        with smtplib.SMTP(self.smtp_server, self.smtp_port) as server:
+        with smtplib.SMTP(self.smtp_server, self.smtp_port, timeout=30) as server:
             server.starttls()
             server.login(self.sender, self.password)
-            server.send_message(msg)
+            server.send_message(message)
 
-        logger.info(f"Email notification sent for: {drop['title'][:50]}...")
-        return True
-
-    def _format_email_html(self, drop: Dict) -> str:
-        """Format drop as HTML for email"""
-        if drop.get('swap_items'):
-            lines = escape(_swap_lines(drop)).replace('\n', '<br>')
-            return f"""
-            <html>
-            <body style="font-family: Arial, sans-serif;">
-                <h3>{escape(drop['title'])}</h3>
-                <p>{lines}</p>
-                <p>u/{escape(drop.get('author', 'Unknown'))}</p>
-                <p><a href="{escape(drop.get('url', ''))}">View on Reddit</a></p>
-            </body>
-            </html>
-            """
-
-        metadata = drop.get('detection_metadata', {})
-        keywords = ', '.join(metadata.get('primary_matches', [])[:3])
-
-        html = f"""
+    @staticmethod
+    def _format_email_html(alert: Dict[str, Any]) -> str:
+        """Format the alert as HTML"""
+        author = alert.get('author', 'Unknown')
+        lines, link = [], 'View on Reddit'
+        if alert.get('swap_items'):
+            lines = [*_swap_lines(alert).split('\n'), f'u/{author}']
+        elif author == STOCK_AUTHOR:
+            lines, link = [f"Price: {alert['detection_metadata']['price']}"], 'View Product'
+        else:
+            lines = [
+                f'u/{author}',
+                f"Confidence: {alert.get('confidence', 0) * 100:.0f}%",
+                f'Keywords: {_keywords(alert)}',
+                (alert.get('selftext') or '')[:500]
+            ]
+        return f"""
         <html>
         <body style="font-family: Arial, sans-serif;">
-            <h2 style="color: #FF6B6B;">🚨 Fragrance Drop Alert!</h2>
-            <h3>{drop['title']}</h3>
-            <p><strong>Author:</strong> {drop.get('author', 'Unknown')}</p>
-            <p><strong>Confidence:</strong> {drop.get('confidence', 0) * 100:.0f}%</p>
-            <p><strong>Keywords:</strong> {keywords}</p>
-            <p>{drop.get('selftext', '')[:500]}</p>
-            <p><a href="{drop.get('url', '')}" style="background-color: #FF6B6B; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px;">View on Reddit</a></p>
-            <hr>
-            <p style="color: #666; font-size: 12px;">FragDropDetector - Automated Fragrance Drop Monitoring</p>
+            <h3>{escape(alert['title'])}</h3>
+            <p>{'<br>'.join(map(escape, lines))}</p>
+            <p><a href="{escape(alert.get('url', ''))}">{link}</a></p>
         </body>
         </html>
         """
-        return html
 
-    def send_test(self) -> bool:
-        """Send a test email notification"""
-        test_drop = {
-            'title': 'Test Notification - FragDropDetector',
-            'author': 'System',
-            'confidence': 1.0,
-            'url': 'https://reddit.com/r/MontagneParfums',
-            'detection_metadata': {
-                'primary_matches': ['test', 'notification']
-            },
-            'selftext': 'This is a test notification from FragDropDetector.'
-        }
-        return self.send(test_drop)
+
+def _keywords(alert: Dict[str, Any]) -> str:
+    """List the first keywords that made a post a drop"""
+    return ', '.join(alert.get('detection_metadata', {}).get('primary_matches', [])[:3])
 
 
 class NotificationManager:
-    """Manages multiple notification services"""
+    """Sends every alert through all configured services"""
 
-    def __init__(self):
-        """Initialize notification manager"""
-        self.notifiers = []
-        logger.info("Notification manager initialized")
+    def __init__(self, notifiers: List[NotificationService]) -> None:
+        self.notifiers = notifiers
 
-    def add_notifier(self, notifier: NotificationService):
-        """Add a notification service"""
-        self.notifiers.append(notifier)
-        logger.info(f"Added {notifier.__class__.__name__} to notification manager")
+    def send_notifications(self, alert: Dict[str, Any]) -> Dict[str, bool]:
+        """Send an alert; returns whether each service accepted it"""
+        return {notifier.name: notifier.send(alert) for notifier in self.notifiers}
 
-    def send_notifications(self, drop: Dict) -> Dict[str, bool]:
-        """
-        Send notifications through all configured services
 
-        Args:
-            drop: Drop dictionary
+def notifiers_from_env() -> Dict[str, NotificationService]:
+    """Create the services that have credentials in the environment, keyed by lowercase name"""
+    notifiers: List[NotificationService] = []
 
-        Returns:
-            Dictionary of service names and success status
-        """
-        results = {}
+    app_token, user_key = get_credential('PUSHOVER_APP_TOKEN'), get_credential('PUSHOVER_USER_KEY')
+    if app_token and user_key:
+        notifiers.append(PushoverNotifier(app_token, user_key))
 
-        for notifier in self.notifiers:
-            service_name = notifier.__class__.__name__
-            try:
-                success = notifier.send(drop)
-                results[service_name] = success
-            except Exception as e:
-                logger.error(f"Error with {service_name}: {e}")
-                results[service_name] = False
+    webhook_url = get_credential('DISCORD_WEBHOOK_URL')
+    if webhook_url:
+        notifiers.append(DiscordWebhookNotifier(webhook_url))
 
-        return results
+    server, port = os.getenv('SMTP_SERVER'), os.getenv('SMTP_PORT')
+    sender, password = get_credential('EMAIL_SENDER'), get_credential('EMAIL_PASSWORD')
+    recipients = [address.strip() for address in os.getenv('EMAIL_RECIPIENTS', '').split(',') if address.strip()]
+    if server and port and sender and password and recipients:
+        notifiers.append(EmailNotifier(server, int(port), sender, password, recipients))
+
+    return {notifier.name.lower(): notifier for notifier in notifiers}

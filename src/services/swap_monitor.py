@@ -31,16 +31,17 @@ class SwapMonitor:
         so a failed check or a failed notification is picked up by the next one.
 
         Args:
-            config: The swap_monitoring configuration section
+            config: The full configuration
 
         Returns:
             Number of posts alerted
         """
-        wanted = self._parse_want_list(config.get('wanted') or [])
-        if not config.get('enabled', True) or not wanted:
+        settings = config['swap_monitoring']
+        wanted = self._parse_want_list(settings['wanted'])
+        if not settings['enabled'] or not wanted:
             return 0
 
-        subreddit = config.get('subreddit') or 'fragranceswap'
+        subreddit = settings['subreddit']
         posts = self.reddit_client.get_subreddit_posts(subreddit, POST_LIMIT, include_hot=False)
         oldest = time.time() - MAX_LISTING_AGE_SECONDS
 

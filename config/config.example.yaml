@@ -1,11 +1,5 @@
-advanced:
-  max_retries: 3
-  reddit_rate_limit_delay: 1
-  retry_delay: 5
-  user_agent: FragDropDetector/1.0
 database:
   path: data/fragdrop.db
-  retention_days: 30
 detection:
   confidence_threshold: 0.8
   exclusion_keywords:
@@ -19,9 +13,6 @@ detection:
   - decant
   - decants
   - montagnedecants
-  known_vendors:
-  - montagneparfums
-  - montagne_parfums
   primary_keywords:
   - drop
   - restock
@@ -43,8 +34,6 @@ drop_window:
   timezone: America/New_York
 logging:
   auto_cleanup:
-    cache_max_age_days: 7
-    clean_cache: true
     cleanup_interval_hours: 24
     compress_old_logs: true
     enabled: true
@@ -55,24 +44,12 @@ logging:
   file_path: logs/fragdrop.log
   level: INFO
   max_file_size: 10
-monitoring:
-  health_check_enabled: false
-  health_check_port: 8080
-notifications:
-  discord:
-    enabled: true
-  email:
-    enabled: false
-  pushover:
-    enabled: true
-  send_test_on_start: false
 parfumo:
   auto_scrape_new: true
   enabled: true
   fragscrape_url: http://localhost:3000
-  last_update: '2025-10-10T06:00:00.883107Z'
   rate_limit_delay: 2.0
-  update_time: 02:00
+  update_time: '02:00'
 reddit:
   check_interval: 300
   post_limit: 50

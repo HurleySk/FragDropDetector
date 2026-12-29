@@ -6,7 +6,14 @@ Checks if all required components are properly configured
 
 import os
 import sys
+from pathlib import Path
+
 from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'src'))
+
+from config.store import ENV_PATH, ConfigFileError, ConfigStore, get_credential
+from services.notifiers import notifiers_from_env
 
 def print_header():
     print("=" * 70)
@@ -19,8 +26,8 @@ def check_reddit_credentials():
     print("🔑 Reddit API Credentials")
     print("-" * 30)
 
-    client_id = os.getenv('REDDIT_CLIENT_ID')
-    client_secret = os.getenv('REDDIT_CLIENT_SECRET')
+    client_id = get_credential('REDDIT_CLIENT_ID')
+    client_secret = get_credential('REDDIT_CLIENT_SECRET')
 
     if not client_id or not client_secret:
         print("❌ Missing Reddit API credentials")
@@ -37,8 +44,7 @@ def check_reddit_authentication():
     print("\n👤 Reddit User Authentication")
     print("-" * 35)
 
-    refresh_token = os.getenv('REDDIT_REFRESH_TOKEN')
-    username = os.getenv('REDDIT_USERNAME')
+    refresh_token = get_credential('REDDIT_REFRESH_TOKEN')
 
     if not refresh_token:
         print("❌ Reddit authentication NOT configured")
@@ -91,75 +97,35 @@ def check_notifications():
     print("\n📱 Notification Services")
     print("-" * 30)
 
-    services_configured = 0
+    configured = notifiers_from_env()
+    for name in ('pushover', 'discord', 'email'):
+        if name in configured:
+            print(f"✅ {name.capitalize()} configured")
+        else:
+            print(f"⚪ {name.capitalize()} not configured")
 
-    # Pushover
-    pushover_token = os.getenv('PUSHOVER_APP_TOKEN')
-    pushover_user = os.getenv('PUSHOVER_USER_KEY')
-    if pushover_token and pushover_user and pushover_token != 'your_app_token_here':
-        print("✅ Pushover configured")
-        services_configured += 1
-    else:
-        print("⚪ Pushover not configured")
-
-    # Discord
-    discord_webhook = os.getenv('DISCORD_WEBHOOK_URL')
-    if discord_webhook and discord_webhook != 'paste_your_webhook_url_here':
-        print("✅ Discord webhook configured")
-        services_configured += 1
-    else:
-        print("⚪ Discord webhook not configured")
-
-    # Email
-    smtp_server = os.getenv('SMTP_SERVER')
-    email_sender = os.getenv('EMAIL_SENDER')
-    email_password = os.getenv('EMAIL_PASSWORD')
-    if all([smtp_server, email_sender, email_password]) and smtp_server != 'smtp.gmail.com':
-        print("✅ Email notifications configured")
-        services_configured += 1
-    else:
-        print("⚪ Email notifications not configured")
-
-    if services_configured == 0:
+    if not configured:
         print("\n❌ No notification services configured!")
         print("   You won't receive any drop alerts")
         print("   Configure at least one service in .env")
         return False
-    else:
-        print(f"\n✅ {services_configured} notification service(s) configured")
-        return True
+
+    print(f"\n✅ {len(configured)} notification service(s) configured")
+    return True
 
 def check_system_status():
     """Check overall system status"""
     print("\n🖥️  System Status")
     print("-" * 20)
 
+    store = ConfigStore()
     try:
-        # Check if main dependencies are available
-        import praw
-        print("✅ PRAW (Reddit API) available")
-    except ImportError:
-        print("❌ PRAW not installed (pip install praw)")
+        store.load()
+    except ConfigFileError as e:
+        print(f"❌ {e}")
         return False
-
-    try:
-        import yaml
-        print("✅ YAML parser available")
-    except ImportError:
-        print("❌ PyYAML not installed (pip install pyyaml)")
-        return False
-
-    # Check config file
-    config_path = os.path.join('config', 'config.yaml')
-    if os.path.exists(config_path):
-        print("✅ Configuration file exists")
-        try:
-            with open(config_path, 'r') as f:
-                yaml.safe_load(f)
-            print("✅ Configuration file valid")
-        except Exception as e:
-            print(f"❌ Configuration file invalid: {e}")
-            return False
+    if store.path.exists():
+        print("✅ Configuration file valid")
     else:
         print("⚪ No config.yaml file (will use defaults)")
 
@@ -220,7 +186,7 @@ def print_summary(reddit_creds, reddit_auth, notifications, system):
 
 def main():
     """Main setup check"""
-    load_dotenv()
+    load_dotenv(ENV_PATH)
 
     print_header()
 

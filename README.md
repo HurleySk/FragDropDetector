@@ -53,7 +53,7 @@ Modern single-page application with real-time updates:
 - **Pushover**: iOS/Android push notifications (requires $5 app)
 - **Discord**: Webhook integration (free)
 - **Email**: SMTP support (Gmail, Outlook, etc.)
-- **Configurable**: Enable per event type (drops, restocks, new products)
+- **Configurable**: Choose which stock changes alert (restocks, new products, out of stock, price changes)
 
 ### Parfumo Integration
 - **Automatic Rating Fetch**: Fetches Parfumo ratings via fragscrape API
@@ -87,7 +87,6 @@ Before installing FragDropDetector, ensure you have:
   - Install separately before using Parfumo features
 
 **Optional but Recommended:**
-- **Redis/Memcached** - For distributed caching (future)
 - **Reverse Proxy** - nginx/Apache for production deployments
 
 ## Quick Start
@@ -340,7 +339,7 @@ The system exposes a REST API for programmatic access:
 
 **System Status:**
 - `GET /api/status` - Full system status
-- `GET /api/status/monitor` - Monitor-specific status
+- `GET /api/monitor/status` - Whether the monitor is running
 - `GET /health` - Health check
 
 **Drops:**
@@ -367,12 +366,16 @@ The system exposes a REST API for programmatic access:
 - `POST /api/config/notifications` - Update notification settings
 - `POST /api/config/detection` - Update detection rules
 - `POST /api/config/swap` - Update swap alerts
+- `POST /api/config/drop-window`, `stock-monitoring`, `stock-schedule`, `parfumo`, `logging` - Update the other sections
 
 **Parfumo:**
 - `GET /api/parfumo/status` - Get update status and fragscrape availability
 - `POST /api/parfumo/update` - Trigger full rating update
+- `POST /api/parfumo/update/{slug}` - Update one fragrance
+- `POST /api/parfumo/manual-url` - Set the Parfumo page of a fragrance by hand
 
 **Logs:**
+- `GET /api/logs/usage` - Disk usage
 - `GET /api/logs/download` - Download all logs as zip
 - `POST /api/logs/cleanup` - Manually trigger log cleanup
 
@@ -384,6 +387,9 @@ The system exposes a REST API for programmatic access:
 ```bash
 # Start main monitor
 python main.py
+
+# Run every check once and exit
+python main.py --once
 
 # Start web interface
 python web_server.py
@@ -424,8 +430,8 @@ sudo systemctl status fragdrop
 sudo systemctl status fragdrop-web
 
 # 6. View logs
-sudo journalctl -u fragdrop -f       # Monitor logs
-sudo journalctl -u fragdrop-web -f   # Web interface logs
+tail -f logs/fragdrop.log     # Monitor logs
+tail -f logs/web_server.log   # Web interface logs
 ```
 
 ### Log Management
@@ -507,9 +513,6 @@ playwright install chromium
 # Find and kill process
 lsof -i :8000
 kill -9 <PID>
-
-# Or use different port
-python web_server.py --port 8001
 ```
 
 **Parfumo Updates Failing**
@@ -521,16 +524,15 @@ python web_server.py --port 8001
 
 **Watchlist Not Saving**
 - Check write permissions on `config/config.yaml`
-- Verify browser localStorage is enabled
 - Check browser console for JavaScript errors
 
 ### Log Locations
 
-- **Main logs**: `logs/fragdrop.log` (current)
-- **Rotated logs**: `logs/fragdrop.log.1.gz`, `.2.gz`, etc.
-- **Systemd logs**: `journalctl -u fragdrop -u fragdrop-web`
+- **Monitor**: `logs/fragdrop.log`
+- **Web interface**: `logs/web_server.log`
+- **Rotated logs**: `logs/fragdrop.log.1`, `.2`, etc.
+- **Startup errors**: `logs/systemd.error.log` and `logs/web-systemd.error.log`
 - **Database**: `data/fragdrop.db` (SQLite)
-- **Parfumo status**: `data/parfumo_status.json`
 
 ### Debug Mode
 
@@ -540,11 +542,7 @@ logging:
   level: DEBUG  # Change from INFO to DEBUG
 ```
 
-Or via environment variable:
-```bash
-export LOG_LEVEL=DEBUG
-python main.py
-```
+Restart the services to apply logging settings.
 
 ### Database Issues
 
@@ -576,37 +574,35 @@ SELECT COUNT(*) FROM drops;  # Query drops
 ### Project Structure
 ```
 FragDropDetector/
-├── main.py                       # Core monitoring loop (531 lines)
-├── web_server.py                 # FastAPI application (180 lines)
+├── main.py                       # Core monitoring loop
+├── web_server.py                 # FastAPI application
+├── check_setup.py                # Checks the installation
 ├── generate_token_headless.py    # Reddit OAuth helper
 ├── install.sh                    # Automated installer
 ├── requirements.txt              # Python dependencies
 │
 ├── src/                          # Core Python modules
 │   ├── config/
-│   │   ├── constants.py          # Centralized constants (13 classes)
-│   │   └── settings.py           # Pydantic settings (type-safe)
+│   │   ├── settings.py           # Sections, defaults and limits
+│   │   └── store.py              # Reads and saves config.yaml and .env
 │   ├── models/
-│   │   ├── database.py           # SQLAlchemy ORM models
-│   │   └── domain/
-│   │       └── fragrance.py      # Unified Fragrance domain model
+│   │   └── database.py           # Tables and queries
 │   ├── services/
-│   │   ├── container.py          # Dependency injection container
-│   │   ├── schedule_manager.py   # Time window management
+│   │   ├── schedule.py           # Time windows
 │   │   ├── reddit_client.py      # Reddit API wrapper
 │   │   ├── drop_detector.py      # Drop detection rules
+│   │   ├── drop_monitor.py       # Drop alerts
 │   │   ├── swap_matcher.py       # Matches swap posts to the want list
 │   │   ├── swap_monitor.py       # Swap alerts
-│   │   ├── stock_monitor_enhanced.py  # Playwright scraper
-│   │   ├── notifiers.py          # Notification handlers
-│   │   ├── log_manager.py        # Log rotation and cleanup
-│   │   ├── parfumo_scheduler.py  # Daily rating updates
+│   │   ├── stock_scraper.py      # Reads the catalog with Playwright
+│   │   ├── stock_monitor.py      # Stock changes and alerts
+│   │   ├── notifiers.py          # Pushover, Discord and email
+│   │   ├── log_manager.py        # Log usage, cleanup and download
 │   │   ├── fragscrape_client.py  # fragscrape API client
-│   │   ├── parfumo_updater.py    # Rating update orchestration
+│   │   ├── parfumo_updater.py    # Links and ratings from Parfumo
 │   │   └── fragrance_mapper.py   # Product → original mapping
 │   └── utils/
-│       ├── logger.py             # Centralized logging
-│       └── error_handler.py      # Error decorators and utilities
+│       └── logger.py             # Logging setup
 │
 ├── api/                          # Modular FastAPI routes
 │   ├── routes/
@@ -619,7 +615,7 @@ FragDropDetector/
 │   │   ├── swap.py               # Swap listing endpoints
 │   │   ├── test.py               # Testing endpoints
 │   │   └── parfumo.py            # Parfumo integration
-│   ├── models.py                 # Pydantic validation models
+│   ├── models.py                 # Request bodies
 │   └── dependencies.py           # Shared dependencies
 │
 ├── static/                       # Frontend assets
@@ -660,11 +656,16 @@ FragDropDetector/
 │
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Fixtures and helpers
-│   ├── test_database_integration.py  # Database operations
+│   ├── test_api.py               # Web routes
+│   ├── test_database.py          # Database operations
 │   ├── test_drop_detector.py     # Drop detection rules
-│   ├── test_fragrance_model.py   # Fragrance model
-│   ├── test_schedule_manager.py  # Drop and stock schedules
-│   ├── test_settings_reach_monitor.py  # Page settings reach the monitor
+│   ├── test_drop_monitor.py      # Drop alerts and retries
+│   ├── test_log_manager.py       # Log cleanup
+│   ├── test_notifiers.py         # Message formats and credentials
+│   ├── test_parfumo.py           # Parfumo links, ratings and outages
+│   ├── test_schedule.py          # Drop and stock windows
+│   ├── test_settings.py          # Saved settings and how the monitor picks them up
+│   ├── test_stock_monitor.py     # Stock changes and alerts
 │   ├── test_swap_matcher.py      # Want list against swap posts
 │   └── test_swap_monitor.py      # Swap alerts and repeats
 │
@@ -672,11 +673,8 @@ FragDropDetector/
 │   ├── config.example.yaml       # Template (tracked)
 │   └── config.yaml               # User configuration (untracked; the app rewrites it)
 ├── data/
-│   ├── fragdrop.db               # SQLite database
-│   └── parfumo_status.json       # Parfumo update status
-├── logs/
-│   └── fragdrop.log*             # Application logs
-└── cache/                        # Temporary cache files
+│   └── fragdrop.db               # SQLite database
+└── logs/                         # Application logs
 ```
 
 ### Database Schema
@@ -699,17 +697,14 @@ FragDropDetector/
 - `rating_last_updated`, `first_seen`, `last_seen`
 
 **stock_changes** - Stock change history
-- `fragrance_slug`, `change_type` (restocked, out_of_stock, price_change, new_product)
+- `fragrance_slug`, `change_type` (restocked, out_of_stock, price_change, new)
 - `old_value`, `new_value`, `notified`
 
 **swap_listings** - Wanted fragrances found in swap posts
 - `post_reddit_id`, `wanted` (unique together), `title`, `author`, `url`
 - `listing_text`, `created_utc`, `notified`
 
-**notifications** - Notification dispatch log
-- `event_type`, `recipient`, `status`, `sent_at`
-
-**settings** - Application settings cache
+**settings** - Application state (time of the last drop check)
 
 ### Monitoring Logic
 
@@ -718,7 +713,7 @@ FragDropDetector/
 2. Scan new posts every 5 minutes (configurable)
 3. Score each title and flair (see [Detection Rules](#detection-rules))
 4. If confidence ≥ 0.8, trigger notifications
-5. Track processed posts to avoid duplicates
+5. Send one alert per drop; if it fails to send, retry at the next check
 
 **Swap Alerts:**
 1. Every 5 minutes (configurable), at any time of day, read the 100 newest swap posts
@@ -736,8 +731,7 @@ FragDropDetector/
    - Detect out of stock (was in → now out)
    - Detect price changes
 5. Save changes to database
-6. Send notifications (watchlist gets priority)
-7. Cache results for 15 minutes to reduce load
+6. Send an alert for each kind of change that is switched on; watchlist restocks always alert
 
 ## Testing
 
@@ -747,10 +741,6 @@ FragDropDetector/
 # All tests
 pytest tests/ -v
 
-# By marker
-pytest tests/ -m unit          # Unit tests only
-pytest tests/ -m integration   # Integration tests only
-
 # Specific file
 pytest tests/test_swap_matcher.py -v
 
@@ -759,13 +749,12 @@ pytest tests/ --cov=src --cov-report=html
 ```
 
 ### Test Coverage
-- Domain models (Fragrance)
-- Schedule management (time windows)
-- Database operations
-- Drop detection rules
-- Swap post matching
-- Swap alerts and their formats
+- Drop detection, stock changes and swap post matching
+- Alerts: formats, repeats and retries
+- Parfumo links and ratings, including fragscrape outages
+- Time windows
 - Settings saved on the web page reaching the monitor
+- Web routes, database and log cleanup
 
 ## Contributing
 

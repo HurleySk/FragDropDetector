@@ -208,14 +208,14 @@ function renderStockEvent(change) {
         'restocked': 'Restocked',
         'out_of_stock': 'Out of Stock',
         'price_change': 'Price Changed',
-        'new_product': 'New Product'
+        'new': 'New Product'
     }[change.change_type] || 'Stock Change';
 
     const changeTypeClass = {
         'restocked': 'restock',
         'out_of_stock': 'out-stock',
         'price_change': 'price-change',
-        'new_product': 'new-product'
+        'new': 'new-product'
     }[change.change_type] || 'change';
 
     return `

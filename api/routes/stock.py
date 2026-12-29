@@ -2,271 +2,136 @@
 Stock and watchlist management endpoints
 """
 
-import os
-import sys
-from typing import Optional
-from fastapi import APIRouter, HTTPException
-import structlog
+import logging
+from typing import Any, Dict, List, Optional
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'src'))
+from fastapi import APIRouter, Depends, HTTPException, Query
 
-from api.dependencies import get_database
-from api.services.config_service import get_config_service
-from models.database import StockChange
+from api.dependencies import get_database, get_store
+from api.models import SlugList
+from config.store import ConfigStore
+from models.database import Database
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["stock"])
+
+SORTABLE = ('name', 'slug', 'price', 'in_stock', 'parfumo_score', 'parfumo_votes')
 
 
 @router.get("/api/stock/changes")
-async def get_stock_changes(limit: int = 10):
-    """Get recent stock changes with validation"""
-    if not (1 <= limit <= 100):
-        raise HTTPException(status_code=400, detail="Limit must be between 1 and 100")
-
-    try:
-        db = get_database()
-        changes = db.get_recent_stock_changes(limit)
-        return changes
-    except Exception as e:
-        logger.error("Failed to get stock changes", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to retrieve stock changes")
+def get_stock_changes(limit: int = Query(default=10, ge=1, le=100), db: Database = Depends(get_database)) -> list:
+    """Get recent stock changes"""
+    return db.get_recent_stock_changes(limit)
 
 
 @router.delete("/api/stock/changes/{change_id}")
-async def delete_stock_change(change_id: int):
+def delete_stock_change(change_id: int, db: Database = Depends(get_database)) -> dict:
     """Delete a stock change by ID"""
-    try:
-        db = get_database()
-        session = db.get_session()
-        try:
-            change = session.query(StockChange).filter_by(id=change_id).first()
-            if not change:
-                raise HTTPException(status_code=404, detail="Stock change not found")
-
-            session.delete(change)
-            session.commit()
-            logger.info(f"Deleted stock change {change_id}")
-            return {"status": "success", "message": "Stock change deleted"}
-        finally:
-            session.close()
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to delete stock change", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to delete stock change")
+    if not db.delete_stock_change(change_id):
+        raise HTTPException(status_code=404, detail="Stock change not found")
+    return {"status": "success", "message": "Stock change deleted"}
 
 
 @router.get("/api/stock/fragrances")
-async def get_fragrances(
-    search: Optional[str] = None,
+def get_fragrances(
+    search: str = '',
     in_stock: Optional[bool] = None,
     gender: Optional[str] = None,
-    sort_by: Optional[str] = "name",
-    sort_order: Optional[str] = "asc",
-    limit: Optional[int] = None,
-    offset: Optional[int] = 0,
-    watchlist_only: Optional[bool] = False,
-    include_ratings: Optional[bool] = True
-):
+    sort_by: str = 'name',
+    sort_order: str = 'asc',
+    limit: Optional[int] = Query(default=None, ge=1),
+    offset: int = Query(default=0, ge=0),
+    watchlist_only: bool = False,
+    db: Database = Depends(get_database),
+    store: ConfigStore = Depends(get_store)
+) -> dict:
     """Get all tracked fragrances with search and filter support"""
-    try:
-        db = get_database()
-        fragrances = db.get_all_fragrances()
+    watchlist = store.load()['stock_monitoring']['watchlist']
+    items = [
+        {**fragrance, 'slug': slug, 'is_watchlisted': slug in watchlist, 'parfumo_url': fragrance['parfumo_id']}
+        for slug, fragrance in db.get_all_fragrances().items()
+    ]
+    items = [
+        item for item in items
+        if (search.lower() in item['name'].lower() or search.lower() in item['slug'].lower())
+        and (in_stock is None or item['in_stock'] == in_stock)
+        and (not gender or item['gender'] == gender)
+        and (not watchlist_only or item['is_watchlisted'])
+    ]
+    if sort_by in SORTABLE:
+        items = _sorted(items, sort_by, descending=sort_order == 'desc')
 
-        config_service = get_config_service()
-        watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
-        logger.info(f"Loaded watchlist with {len(watchlist)} items: {watchlist}")
-
-        result = []
-
-        for slug, data in fragrances.items():
-            item = {
-                **data,
-                'slug': slug,
-                'is_watchlisted': slug in watchlist
-            }
-
-            # Data is now directly in the database, no need for separate mapper/scraper calls
-            if include_ratings:
-                if data.get('original_brand'):
-                    item['original_brand'] = data['original_brand']
-                if data.get('original_name'):
-                    item['original_name'] = data['original_name']
-                if data.get('parfumo_score'):
-                    item['parfumo_score'] = data['parfumo_score']
-                if data.get('parfumo_votes'):
-                    item['parfumo_votes'] = data['parfumo_votes']
-                if data.get('parfumo_id'):
-                    # parfumo_id now stores full URLs (after migration to URL format)
-                    item['parfumo_url'] = data['parfumo_id']
-
-            result.append(item)
-
-        if search:
-            search_lower = search.lower()
-            result = [f for f in result if
-                     search_lower in f['name'].lower() or
-                     search_lower in f['slug'].lower()]
-
-        if in_stock is not None:
-            result = [f for f in result if f['in_stock'] == in_stock]
-
-        if watchlist_only:
-            result = [f for f in result if f['is_watchlisted']]
-
-        if gender:
-            result = [f for f in result if f.get('gender') == gender]
-
-        if sort_by in ['name', 'slug', 'price', 'in_stock', 'parfumo_score', 'parfumo_votes']:
-            reverse = sort_order == 'desc'
-            if sort_by == 'price':
-                def price_key(item):
-                    price = item['price']
-                    if price == 'N/A' or not price:
-                        return float('inf') if not reverse else float('-inf')
-                    try:
-                        return float(price.replace('$', '').replace(',', ''))
-                    except:
-                        return float('inf') if not reverse else float('-inf')
-                result.sort(key=price_key, reverse=reverse)
-            elif sort_by == 'parfumo_score':
-                def score_key(item):
-                    score = item.get('parfumo_score')
-                    return score if score is not None else 0
-                result.sort(key=score_key, reverse=reverse)
-            elif sort_by == 'parfumo_votes':
-                def votes_key(item):
-                    votes = item.get('parfumo_votes')
-                    return votes if votes is not None else 0
-                result.sort(key=votes_key, reverse=reverse)
-            else:
-                result.sort(key=lambda x: x[sort_by], reverse=reverse)
-
-        total = len(result)
-
-        if limit:
-            result = result[offset:offset + limit]
-
-        return {
-            "items": result,
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "watchlist_slugs": watchlist
-        }
-    except Exception as e:
-        logger.error("Failed to get fragrances", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to retrieve fragrances")
+    return {
+        "items": items[offset:offset + limit] if limit else items,
+        "total": len(items),
+        "offset": offset,
+        "limit": limit,
+        "watchlist_slugs": watchlist
+    }
 
 
 @router.post("/api/stock/watchlist/add/{slug}")
-async def add_to_watchlist(slug: str):
+def add_to_watchlist(slug: str, store: ConfigStore = Depends(get_store)) -> dict:
     """Add a product to the watchlist"""
-    try:
-        config_service = get_config_service()
-        watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
-
-        if slug not in watchlist:
-            watchlist.append(slug)
-
-            if not config_service.set_nested('stock_monitoring.watchlist', watchlist):
-                raise HTTPException(status_code=500, detail="Failed to save watchlist")
-
-            logger.info(f"Added {slug} to watchlist. New watchlist: {watchlist}")
-            return {"success": True, "message": f"Added {slug} to watchlist", "watchlist": watchlist}
-        else:
-            return {"success": True, "message": f"{slug} already in watchlist", "watchlist": watchlist}
-
-    except Exception as e:
-        logger.error("Failed to add to watchlist", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+    result = _change_watchlist(store, add=[slug])
+    message = f"Added {slug} to watchlist" if result['changed'] else f"{slug} already in watchlist"
+    return {"success": True, "message": message, "watchlist": result['watchlist']}
 
 
 @router.post("/api/stock/watchlist/remove/{slug}")
-async def remove_from_watchlist(slug: str):
+def remove_from_watchlist(slug: str, store: ConfigStore = Depends(get_store)) -> dict:
     """Remove a product from the watchlist"""
-    try:
-        config_service = get_config_service()
-        watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
-
-        if slug in watchlist:
-            watchlist.remove(slug)
-
-            if not config_service.set_nested('stock_monitoring.watchlist', watchlist):
-                raise HTTPException(status_code=500, detail="Failed to save watchlist")
-
-            logger.info(f"Removed {slug} from watchlist. New watchlist: {watchlist}")
-            return {"success": True, "message": f"Removed {slug} from watchlist", "watchlist": watchlist}
-        else:
-            return {"success": True, "message": f"{slug} not in watchlist", "watchlist": watchlist}
-
-    except Exception as e:
-        logger.error("Failed to remove from watchlist", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+    result = _change_watchlist(store, remove=[slug])
+    message = f"Removed {slug} from watchlist" if result['changed'] else f"{slug} not in watchlist"
+    return {"success": True, "message": message, "watchlist": result['watchlist']}
 
 
 @router.post("/api/watchlist/bulk")
-async def bulk_add_to_watchlist(request: dict):
+def bulk_add_to_watchlist(request: SlugList, store: ConfigStore = Depends(get_store)) -> dict:
     """Add multiple products to watchlist"""
-    try:
-        slugs = request.get('slugs', [])
-        if not slugs:
-            raise HTTPException(status_code=400, detail="No slugs provided")
-
-        config_service = get_config_service()
-        watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
-
-        added = []
-        for slug in slugs:
-            if slug not in watchlist:
-                watchlist.append(slug)
-                added.append(slug)
-
-        if not config_service.set_nested('stock_monitoring.watchlist', watchlist):
-            raise HTTPException(status_code=500, detail="Failed to save watchlist")
-
-        logger.info(f"Added {len(added)} items to watchlist")
-        return {
-            "success": True,
-            "message": f"Added {len(added)} items to watchlist",
-            "added": added,
-            "watchlist": watchlist
-        }
-
-    except Exception as e:
-        logger.error("Failed to bulk add to watchlist", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+    result = _change_watchlist(store, add=request.slugs)
+    return {
+        "success": True,
+        "message": f"Added {len(result['changed'])} items to watchlist",
+        "added": result['changed'],
+        "watchlist": result['watchlist']
+    }
 
 
 @router.delete("/api/watchlist/bulk")
-async def bulk_remove_from_watchlist(request: dict):
+def bulk_remove_from_watchlist(request: SlugList, store: ConfigStore = Depends(get_store)) -> dict:
     """Remove multiple products from watchlist"""
-    try:
-        slugs = request.get('slugs', [])
-        if not slugs:
-            raise HTTPException(status_code=400, detail="No slugs provided")
+    result = _change_watchlist(store, remove=request.slugs)
+    return {
+        "success": True,
+        "message": f"Removed {len(result['changed'])} items from watchlist",
+        "removed": result['changed'],
+        "watchlist": result['watchlist']
+    }
 
-        config_service = get_config_service()
-        watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
 
-        removed = []
-        for slug in slugs:
-            if slug in watchlist:
-                watchlist.remove(slug)
-                removed.append(slug)
+def _change_watchlist(store: ConfigStore, add: List[str] = (), remove: List[str] = ()) -> Dict[str, List[str]]:
+    """Add and remove slugs in one save; returns the new watchlist and the slugs that changed"""
+    with store.edit() as saved:
+        section = saved.setdefault('stock_monitoring', {})
+        before = section.get('watchlist') or []
+        added = [slug for slug in dict.fromkeys(add) if slug not in before]
+        removed = [slug for slug in dict.fromkeys(remove) if slug in before]
+        section['watchlist'] = [slug for slug in before if slug not in removed] + added
+    logger.info(f"Watchlist: added {added}, removed {removed}")
+    return {'watchlist': section['watchlist'], 'changed': added + removed}
 
-        if not config_service.set_nested('stock_monitoring.watchlist', watchlist):
-            raise HTTPException(status_code=500, detail="Failed to save watchlist")
 
-        logger.info(f"Removed {len(removed)} items from watchlist")
-        return {
-            "success": True,
-            "message": f"Removed {len(removed)} items from watchlist",
-            "removed": removed,
-            "watchlist": watchlist
-        }
+def _sorted(items: List[Dict[str, Any]], key: str, descending: bool) -> List[Dict[str, Any]]:
+    """Sort by a column; products without a value come last either way"""
+    def value(item: Dict[str, Any]) -> Any:
+        if key != 'price':
+            return item[key]
+        try:
+            return float((item['price'] or '').replace('$', '').replace(',', ''))
+        except ValueError:
+            return None
 
-    except Exception as e:
-        logger.error("Failed to bulk remove from watchlist", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+    known = [item for item in items if value(item) is not None]
+    unknown = [item for item in items if value(item) is None]
+    return sorted(known, key=value, reverse=descending) + unknown

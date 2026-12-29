@@ -3,375 +3,107 @@ Configuration management endpoints
 """
 
 import os
-import sys
-from pathlib import Path
-from fastapi import APIRouter, HTTPException
-import structlog
+
 from dotenv import load_dotenv
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'src'))
+from api.dependencies import get_store
+from api.models import NotificationConfig, RedditConfig, RedditCredentials, StockMonitoringConfig, SwapConfig
+from config.settings import DetectionSettings, DropWindowSettings, LoggingSettings, ParfumoSettings, StockScheduleSettings
+from config.store import ENV_PATH, ConfigStore, get_credential, save_credentials
 
-from api.models import (
-    RedditConfig, NotificationConfig, DetectionConfig,
-    DropWindowConfig, StockMonitoringConfig, StockScheduleConfig,
-    LoggingConfig, SwapConfig
-)
-from api.services.config_service import get_config_service
-from config.settings import DetectionSettings, SwapMonitoringSettings
-
-logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["config"])
 
-
-def update_env_file(updates):
-    """Update .env file with new key-value pairs, preserving existing entries"""
-    env_path = Path(__file__).parent.parent.parent / ".env"
-
-    try:
-        existing_vars = {}
-        if env_path.exists():
-            with open(env_path, 'r', encoding='utf-8') as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith('#') and '=' in line:
-                        key, value = line.split('=', 1)
-                        existing_vars[key.strip()] = value.strip()
-
-        existing_vars.update(updates)
-
-        with open(env_path, 'w', encoding='utf-8') as f:
-            for key, value in existing_vars.items():
-                f.write(f"{key}={value}\n")
-
-        logger.info("Updated .env file", keys=list(updates.keys()))
-        return True
-    except Exception as e:
-        logger.error("Failed to update .env file", error=str(e))
-        return False
+SAVED = {"success": True, "message": "Configuration updated successfully"}
 
 
 @router.get("/api/config")
-async def get_config():
+def get_config(store: ConfigStore = Depends(get_store)) -> dict:
     """Get current configuration"""
-    try:
-        load_dotenv(override=True)
-        config_service = get_config_service()
-        yaml_config = config_service.load()
-
-        refresh_token = os.getenv('REDDIT_REFRESH_TOKEN')
-        username = os.getenv('REDDIT_USERNAME')
-
-        return {
-            "reddit": {
-                "client_id": os.getenv('REDDIT_CLIENT_ID', ''),
-                "client_secret": os.getenv('REDDIT_CLIENT_SECRET', ''),
-                "subreddit": yaml_config.get('reddit', {}).get('subreddit', 'MontagneParfums'),
-                "check_interval": yaml_config.get('reddit', {}).get('check_interval', 300),
-                "authenticated": bool(refresh_token),
-                "username": username,
-                "auth_required": not bool(refresh_token)
-            },
-            "notifications": {
-                "pushover_app_token": os.getenv('PUSHOVER_APP_TOKEN', ''),
-                "pushover_user_key": os.getenv('PUSHOVER_USER_KEY', ''),
-                "discord_webhook_url": os.getenv('DISCORD_WEBHOOK_URL', '')
-            },
-            "detection": yaml_config.get('detection', DetectionSettings().model_dump()),
-            "swap_monitoring": {
-                **SwapMonitoringSettings().model_dump(),
-                **yaml_config.get('swap_monitoring', {})
-            },
-            "drop_window": yaml_config.get('drop_window', {
-                "enabled": True,
-                "timezone": "America/New_York",
-                "days_of_week": [4],
-                "start_hour": 12,
-                "start_minute": 0,
-                "end_hour": 17,
-                "end_minute": 0
-            }),
-            "stock_monitoring": yaml_config.get('stock_monitoring', {
-                "enabled": True,
-                "notifications": {
-                    "new_products": True,
-                    "restocked_products": True,
-                    "price_changes": False,
-                    "out_of_stock": False
-                }
-            }),
-            "stock_schedule": yaml_config.get('stock_schedule', {
-                "enabled": True,
-                "check_interval": 1800,
-                "window_enabled": False,
-                "timezone": "America/New_York",
-                "days_of_week": [],
-                "start_hour": 9,
-                "start_minute": 0,
-                "end_hour": 18,
-                "end_minute": 0
-            }),
-            "parfumo": yaml_config.get('parfumo', {
-                "enabled": True,
-                "update_interval": 168,
-                "auto_scrape_new": True,
-                "max_scrapes_per_run": 10,
-                "last_update": None
-            }),
-            "logging": yaml_config.get('logging', {
-                "level": "INFO",
-                "file_enabled": True,
-                "file_path": "logs/fragdrop.log",
-                "max_file_size": 10,
-                "backup_count": 5,
-                "auto_cleanup": {
-                    "enabled": True,
-                    "max_age_days": 30,
-                    "max_total_size_mb": 100,
-                    "cleanup_interval_hours": 24,
-                    "compress_old_logs": True,
-                    "clean_cache": True,
-                    "cache_max_age_days": 7
-                }
-            })
+    load_dotenv(ENV_PATH, override=True)
+    config = store.load()
+    return {
+        **config,
+        "reddit": {
+            **config["reddit"],
+            "client_id": os.getenv('REDDIT_CLIENT_ID', ''),
+            "client_secret": os.getenv('REDDIT_CLIENT_SECRET', ''),
+            "authenticated": bool(get_credential('REDDIT_REFRESH_TOKEN')),
+            "username": get_credential('REDDIT_USERNAME')
+        },
+        "notifications": {
+            "pushover_app_token": os.getenv('PUSHOVER_APP_TOKEN', ''),
+            "pushover_user_key": os.getenv('PUSHOVER_USER_KEY', ''),
+            "discord_webhook_url": os.getenv('DISCORD_WEBHOOK_URL', '')
         }
-
-    except Exception as e:
-        logger.error("Failed to get config", error=str(e))
-        raise HTTPException(status_code=500, detail="Failed to retrieve configuration")
+    }
 
 
 @router.post("/api/config/reddit")
-async def update_reddit_config(config: RedditConfig):
-    """Update Reddit configuration with validation"""
-    try:
-        config_service = get_config_service()
-
-        reddit_config = {
-            "subreddit": config.subreddit,
-            "check_interval": config.check_interval,
-            "post_limit": config.post_limit
-        }
-
-        if not config_service.update_section("reddit", reddit_config, merge=True):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-        env_updates = {
-            'REDDIT_CLIENT_ID': config.client_id,
-            'REDDIT_CLIENT_SECRET': config.client_secret
-        }
-        if not update_env_file(env_updates):
-            raise HTTPException(status_code=500, detail="Failed to save credentials to .env file")
-
-        os.environ['REDDIT_CLIENT_ID'] = config.client_id
-        os.environ['REDDIT_CLIENT_SECRET'] = config.client_secret
-
-        logger.info("Reddit configuration updated", subreddit=config.subreddit)
-        return {"success": True, "message": "Reddit configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update Reddit config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+def update_reddit_config(config: RedditConfig, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update Reddit settings and app credentials"""
+    store.update_section("reddit", config.model_dump(
+        exclude_unset=True, exclude=set(RedditCredentials.model_fields)
+    ))
+    save_credentials({'REDDIT_CLIENT_ID': config.client_id, 'REDDIT_CLIENT_SECRET': config.client_secret})
+    return SAVED
 
 
 @router.post("/api/config/notifications")
-async def update_notification_config(config: NotificationConfig):
-    """Update notification configuration with validation"""
-    try:
-        env_updates = {}
-        if config.pushover_app_token is not None:
-            env_updates['PUSHOVER_APP_TOKEN'] = config.pushover_app_token or ''
-            os.environ['PUSHOVER_APP_TOKEN'] = config.pushover_app_token or ''
-        if config.pushover_user_key is not None:
-            env_updates['PUSHOVER_USER_KEY'] = config.pushover_user_key or ''
-            os.environ['PUSHOVER_USER_KEY'] = config.pushover_user_key or ''
-        if config.discord_webhook_url is not None:
-            env_updates['DISCORD_WEBHOOK_URL'] = config.discord_webhook_url or ''
-            os.environ['DISCORD_WEBHOOK_URL'] = config.discord_webhook_url or ''
-
-        if env_updates and not update_env_file(env_updates):
-            raise HTTPException(status_code=500, detail="Failed to save credentials to .env file")
-
-        logger.info("Notification configuration updated")
-        return {"success": True, "message": "Notification configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update notification config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/api/config/detection")
-async def update_detection_config(config: DetectionConfig):
-    """Update detection configuration with validation"""
-    try:
-        config_service = get_config_service()
-
-        detection_config = {
-            "primary_keywords": config.primary_keywords,
-            "secondary_keywords": config.secondary_keywords,
-            "confidence_threshold": config.confidence_threshold,
-            "known_vendors": config.known_vendors,
-            "exclusion_keywords": config.exclusion_keywords,
-            "trusted_authors": config.trusted_authors
-        }
-
-        if not config_service.update_section("detection", detection_config, merge=False):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-        logger.info("Detection configuration updated",
-                   primary_keywords=len(config.primary_keywords),
-                   confidence_threshold=config.confidence_threshold)
-        return {"success": True, "message": "Detection configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update detection config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/api/config/swap")
-async def update_swap_config(config: SwapConfig):
-    """Update swap alert configuration with validation"""
-    if not get_config_service().update_section("swap_monitoring", config.model_dump(), merge=False):
-        raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-    logger.info("Swap configuration updated", enabled=config.enabled, wanted=len(config.wanted))
-    return {"success": True, "message": "Swap alert configuration updated successfully"}
-
-
-@router.post("/api/config/drop-window")
-async def update_drop_window_config(config: DropWindowConfig):
-    """Update drop window configuration with validation"""
-    try:
-        config_service = get_config_service()
-
-        drop_window_config = {
-            "enabled": config.enabled,
-            "timezone": config.timezone,
-            "days_of_week": config.days_of_week,
-            "start_hour": config.start_hour,
-            "start_minute": config.start_minute,
-            "end_hour": config.end_hour,
-            "end_minute": config.end_minute
-        }
-
-        if not config_service.update_section("drop_window", drop_window_config, merge=False):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-        logger.info("Drop window configuration updated",
-                   enabled=config.enabled,
-                   timezone=config.timezone,
-                   days=config.days_of_week)
-        return {"success": True, "message": "Drop window configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update drop window config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+def update_notification_config(config: NotificationConfig) -> dict:
+    """Update notification credentials"""
+    save_credentials({name.upper(): value for name, value in config.model_dump(exclude_none=True).items()})
+    return SAVED
 
 
 @router.post("/api/config/stock-monitoring")
-async def update_stock_monitoring_config(config: StockMonitoringConfig):
-    """Update stock monitoring configuration with validation"""
-    try:
-        config_service = get_config_service()
+def update_stock_monitoring_config(config: StockMonitoringConfig, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update the stock monitoring switches"""
+    store.update_section("stock_monitoring", {
+        "enabled": config.enabled,
+        "notifications": config.model_dump(exclude={'enabled'})
+    })
+    return SAVED
 
-        existing_watchlist = config_service.get_nested('stock_monitoring.watchlist', [])
 
-        stock_monitoring_config = {
-            "enabled": config.enabled,
-            "notifications": {
-                "new_products": config.new_products,
-                "restocked_products": config.restocked_products,
-                "price_changes": config.price_changes,
-                "out_of_stock": config.out_of_stock
-            },
-            "watchlist": existing_watchlist
-        }
+@router.post("/api/config/detection")
+def update_detection_config(config: DetectionSettings, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update detection rules"""
+    return _save(store, "detection", config)
 
-        if not config_service.update_section("stock_monitoring", stock_monitoring_config, merge=False):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
 
-        logger.info("Stock monitoring configuration updated", enabled=config.enabled)
-        return {"success": True, "message": "Stock monitoring configuration updated successfully"}
+@router.post("/api/config/swap")
+def update_swap_config(config: SwapConfig, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update swap alerts"""
+    return _save(store, "swap_monitoring", config)
 
-    except Exception as e:
-        logger.error("Failed to update stock monitoring config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/api/config/drop-window")
+def update_drop_window_config(config: DropWindowSettings, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update the drop window"""
+    return _save(store, "drop_window", config)
 
 
 @router.post("/api/config/stock-schedule")
-async def update_stock_schedule_config(config: StockScheduleConfig):
-    """Update stock schedule configuration with validation"""
-    try:
-        config_service = get_config_service()
-
-        stock_schedule_config = {
-            "enabled": config.enabled,
-            "check_interval": config.check_interval,
-            "window_enabled": config.window_enabled,
-            "timezone": config.timezone,
-            "days_of_week": config.days_of_week,
-            "start_hour": config.start_hour,
-            "start_minute": config.start_minute,
-            "end_hour": config.end_hour,
-            "end_minute": config.end_minute
-        }
-
-        if not config_service.update_section("stock_schedule", stock_schedule_config, merge=False):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-        logger.info("Stock schedule configuration updated",
-                   enabled=config.enabled,
-                   interval=config.check_interval,
-                   window_enabled=config.window_enabled)
-        return {"success": True, "message": "Stock schedule configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update stock schedule config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+def update_stock_schedule_config(config: StockScheduleSettings, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update the stock schedule"""
+    return _save(store, "stock_schedule", config)
 
 
 @router.post("/api/config/parfumo")
-async def update_parfumo_config(config: dict):
-    """Update Parfumo configuration"""
-    try:
-        config_service = get_config_service()
-
-        parfumo_config = {
-            'enabled': config.get('enabled', True),
-            'update_time': config.get('update_time', '02:00'),
-            'auto_scrape_new': config.get('auto_scrape_new', True)
-        }
-
-        if config_service.update_section('parfumo', parfumo_config, merge=True):
-            return {"success": True, "message": "Parfumo configuration updated"}
-        else:
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-    except Exception as e:
-        logger.error("Failed to update Parfumo config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+def update_parfumo_config(config: ParfumoSettings, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update Parfumo settings"""
+    return _save(store, "parfumo", config)
 
 
 @router.post("/api/config/logging")
-async def update_logging_config(config: LoggingConfig):
-    """Update logging configuration with validation"""
-    try:
-        config_service = get_config_service()
+def update_logging_config(config: LoggingSettings, store: ConfigStore = Depends(get_store)) -> dict:
+    """Update logging settings"""
+    return _save(store, "logging", config)
 
-        logging_config = {
-            'level': config.level,
-            'file_enabled': config.file_enabled,
-            'file_path': config.file_path,
-            'max_file_size': config.max_file_size,
-            'backup_count': config.backup_count,
-            'auto_cleanup': config.auto_cleanup
-        }
 
-        if not config_service.update_section('logging', logging_config, merge=False):
-            raise HTTPException(status_code=500, detail="Failed to save configuration")
-
-        logger.info("Logging configuration updated", level=config.level)
-        return {"success": True, "message": "Logging configuration updated successfully"}
-
-    except Exception as e:
-        logger.error("Failed to update logging config", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+def _save(store: ConfigStore, section: str, config: BaseModel) -> dict:
+    """Save the settings that were sent; the ones left out keep their saved value or default"""
+    store.update_section(section, config.model_dump(exclude_unset=True))
+    return SAVED

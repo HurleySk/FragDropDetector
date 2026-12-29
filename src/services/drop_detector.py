@@ -2,10 +2,11 @@
 Drop detection engine for identifying fragrance drops in Reddit posts
 """
 
-import re
 import logging
-from typing import Dict, List, Tuple, Optional
-from datetime import datetime
+import re
+from typing import Dict, List, Optional, Tuple
+
+from config.settings import DetectionSettings
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +41,6 @@ class DropDetector:
                 - trusted_authors: Reddit users who post the official drops
         """
         if config is None:
-            from config.settings import DetectionSettings
             config = DetectionSettings().model_dump()
 
         self.primary_keywords = config.get('primary_keywords') or []
@@ -103,8 +103,7 @@ class DropDetector:
             'secondary_matches': secondary_matches,
             'author_reputation': trusted,
             'time_match': time_match,
-            'flair_match': flair if flair_matches else None,
-            'drop_time': self.extract_drop_time(post)
+            'flair_match': flair if flair_matches else None
         }
 
         is_drop = confidence >= self.confidence_threshold
@@ -147,107 +146,9 @@ class DropDetector:
                     **post,
                     'is_drop': True,
                     'confidence': confidence,
-                    'detection_metadata': metadata,
-                    'detected_at': datetime.utcnow().isoformat()
+                    'detection_metadata': metadata
                 }
                 drops.append(drop_info)
 
         logger.info(f"Detected {len(drops)} drops out of {len(posts)} posts")
         return drops
-
-    def get_drop_summary(self, drop: Dict) -> str:
-        """
-        Generate a summary of a detected drop for notifications
-
-        Args:
-            drop: Drop dictionary with detection metadata
-
-        Returns:
-            Formatted summary string
-        """
-        title = drop.get('title', 'Unknown')
-        author = drop.get('author', 'Unknown')
-        confidence = drop.get('confidence', 0)
-        url = drop.get('url', '')
-
-        metadata = drop.get('detection_metadata', {})
-        primary = metadata.get('primary_matches', [])
-        drop_time = metadata.get('drop_time', None)
-
-        summary = f"**{title}**\n"
-
-        # Add drop time if extracted
-        if drop_time:
-            time_str = f"{drop_time['hour']:02d}:{drop_time['minute']:02d}"
-            if drop_time['is_today']:
-                summary += f"🕐 **Drop Time: TODAY at {time_str} EST**\n"
-            else:
-                summary += f"🕐 **Drop Time: {drop_time['time_string'].upper()}**\n"
-
-        summary += f"Author: {author}\n"
-        summary += f"Confidence: {confidence:.0%}\n"
-
-        if primary:
-            summary += f"Keywords: {', '.join(primary[:3])}\n"
-
-        if url:
-            summary += f"Link: {url}"
-
-        return summary
-
-    def extract_drop_time(self, post: Dict) -> Optional[Dict]:
-        """
-        Extract drop time from post title and text
-
-        Args:
-            post: Post dictionary from Reddit
-
-        Returns:
-            Dictionary with extracted time info or None
-        """
-        title = post.get('title', '')
-        text = post.get('selftext', '')
-        combined = f"{title} {text}"
-
-        # Time patterns to look for
-        patterns = [
-            (r'(\d{1,2}):(\d{2})\s*(am|pm)\s*est', 'specific'),  # "5:00 PM EST"
-            (r'(\d{1,2})\s*(am|pm)\s*est', 'hour'),              # "5 PM EST"
-            (r'at\s*(\d{1,2}):(\d{2})\s*(am|pm)', 'specific'),   # "at 5:00 PM"
-            (r'at\s*(\d{1,2})\s*(am|pm)', 'hour'),               # "at 5 PM"
-            (r'@\s*(\d{1,2}):(\d{2})\s*(am|pm)', 'specific'),    # "@ 5:00 PM"
-            (r'@\s*(\d{1,2})\s*(am|pm)', 'hour'),                # "@ 5 PM"
-        ]
-
-        for pattern, time_type in patterns:
-            match = re.search(pattern, combined, re.IGNORECASE)
-            if match:
-                groups = match.groups()
-                if time_type == 'specific':
-                    hour = int(groups[0])
-                    minute = int(groups[1])
-                    period = groups[2].lower()
-                else:  # hour only
-                    hour = int(groups[0])
-                    minute = 0
-                    period = groups[1].lower()
-
-                # Convert to 24-hour format
-                if period == 'pm' and hour != 12:
-                    hour += 12
-                elif period == 'am' and hour == 12:
-                    hour = 0
-
-                # Check for "today" indicator
-                today_indicators = ['today', 'tonight', 'this afternoon', 'this morning']
-                is_today = any(indicator in combined.lower() for indicator in today_indicators)
-
-                return {
-                    'hour': hour,
-                    'minute': minute,
-                    'time_string': match.group(),
-                    'is_today': is_today,
-                    'original_text': combined[:200]
-                }
-
-        return None

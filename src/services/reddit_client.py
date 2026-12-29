@@ -2,11 +2,11 @@
 Reddit client for monitoring r/MontagneParfums subreddit
 """
 
-import praw
 import logging
-from typing import List, Dict, Optional
 from datetime import datetime, timezone
-import time
+from typing import Dict, List, Optional
+
+import praw
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +52,12 @@ class RedditClient:
             )
             self.reddit.read_only = True
             self.authenticated_user = None
-            logger.info(f"Reddit client initialized with app-only authentication")
+            logger.info("Reddit client initialized with app-only authentication")
 
     def get_subreddit_posts(
         self,
         subreddit_name: str,
         limit: int = 25,
-        time_filter: str = 'hour',
         include_hot: bool = True
     ) -> List[Dict]:
         """
@@ -67,7 +66,6 @@ class RedditClient:
         Args:
             subreddit_name: Name of the subreddit (without r/)
             limit: Maximum number of posts to fetch
-            time_filter: Time filter for top posts (hour, day, week, etc.)
             include_hot: Also fetch hot posts, to catch pinned ones
 
         Returns:
@@ -199,30 +197,3 @@ class RedditClient:
         except Exception as e:
             logger.error(f"Reddit API connection test failed: {e}")
             return False
-
-    def get_user_posts(self, username: str, limit: int = 10) -> List[Dict]:
-        """
-        Get recent posts from a specific user
-
-        Args:
-            username: Reddit username
-            limit: Number of posts to fetch
-
-        Returns:
-            List of user's posts
-        """
-        try:
-            user = self.reddit.redditor(username)
-            posts = []
-
-            for submission in user.submissions.new(limit=limit):
-                if submission.subreddit.display_name.lower() == 'montagneparfums':
-                    post_data = self._extract_post_data(submission)
-                    posts.append(post_data)
-
-            logger.info(f"Fetched {len(posts)} posts from user {username}")
-            return posts
-
-        except Exception as e:
-            logger.error(f"Error fetching posts from user {username}: {e}")
-            return []
