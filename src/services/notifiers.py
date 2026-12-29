@@ -217,6 +217,18 @@ class DiscordWebhookNotifier(NotificationService):
                 }]
             })
 
+        if drop.get('author') == 'Stock Monitor':
+            embed = {
+                "title": f"🛍️ {drop['title']}"[:250],
+                "url": drop.get('url', ''),
+                "color": 5763719,
+                "footer": {"text": "FragDropDetector"}
+            }
+            price = drop.get('detection_metadata', {}).get('price')
+            if price:
+                embed["fields"] = [{"name": "Price", "value": str(price), "inline": True}]
+            return self._post(drop, {"embeds": [embed]})
+
         # Build embed
         confidence = drop.get('confidence', 0) * 100
         metadata = drop.get('detection_metadata', {})

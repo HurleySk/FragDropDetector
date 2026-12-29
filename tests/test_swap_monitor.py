@@ -88,6 +88,22 @@ def test_discord_swap_alert_does_not_ping_everyone(monkeypatch, swap_alert):
     assert '@everyone' in post.call_args.kwargs['json']['content']
 
 
+def test_discord_stock_alert_is_valid_and_does_not_ping_everyone(monkeypatch):
+    post = MagicMock(return_value=MagicMock(status_code=204))
+    monkeypatch.setattr('services.notifiers.requests.post', post)
+    assert DiscordWebhookNotifier('https://example.com').send({
+        'title': 'Restocked: Some Fragrance', 'author': 'Stock Monitor', 'confidence': 1.0,
+        'url': 'https://example.com/some-fragrance',
+        'detection_metadata': {'change_type': 'restock', 'price': '$45.00'}})
+    payload = post.call_args.kwargs['json']
+    embed = payload['embeds'][0]
+    assert '@everyone' not in str(payload)
+    assert embed['title'].endswith('Restocked: Some Fragrance')
+    assert embed['fields'][0]['value'] == '$45.00'
+    # Discord rejects the whole alert over a URL with a space, as in reddit.com/u/Stock Monitor
+    assert 'Stock Monitor' not in str(payload)
+
+
 def test_email_swap_alert_escapes_the_listing(swap_alert):
     html = EmailNotifier('smtp', 587, 'a@example.com', 'x', ['b@example.com'])._format_email_html(swap_alert)
     assert '&lt;100ml&gt;' in html
